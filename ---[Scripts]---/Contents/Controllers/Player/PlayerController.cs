@@ -98,15 +98,42 @@ namespace Scripts.Controller.Player
 
             // 재장전은 애니메이션이 끝난 시점에 실제로 반영된다.
             // (R키/인벤토리 재장전 공통)
-            if (_pendingReload)
-            {
-                _pendingReload = false;
-                Action apply = _pendingReloadAction;
-                _pendingReloadAction = null;
+            // 클립 이벤트(ActionEnded)는 이전 클립의 블렌드 아웃이나 재장전 클립 중간에서도 올 수 있어,
+            // 이벤트 시점에 바로 반영하면 애니메이션이 끝나기 전에 UI/탄창이 갱신된다.
+            // 재장전 애니메이션이 실제로 끝날 때까지 기다렸다가 반영한다.
+            if (_pendingReload && _reloadApplyRoutine == null)
+                _reloadApplyRoutine = StartCoroutine(ApplyPendingReloadAfterAnim());
+        }
 
-                if (apply != null) apply();
-                else GetActiveWeapon().ReloadWeapon();
+        Coroutine _reloadApplyRoutine;
+        float _reloadRequestTime;
+        const float ReloadMinWait = 0.3f;    // 재장전 요청 직후 크로스페이드가 자리 잡을 때까지의 최소 대기
+        const float ReloadMaxWait = 8f;      // 애니메이션 상태를 못 읽는 무기 대비 안전 타임아웃
+
+        System.Collections.IEnumerator ApplyPendingReloadAfterAnim()
+        {
+            WeaponController weapon = GetActiveWeapon();
+
+            while (Time.time - _reloadRequestTime < ReloadMinWait) yield return null;
+
+            float timeout = Time.time + ReloadMaxWait;
+            while (weapon != null && weapon.IsReloadAnimPlaying() && Time.time < timeout)
+            {
+                if (GetActiveWeapon() != weapon) break;   // 재장전 도중 무기 교체
+                yield return null;
             }
+
+            _reloadApplyRoutine = null;
+            if (!_pendingReload) yield break;
+
+            _pendingReload = false;
+            Action apply = _pendingReloadAction;
+            _pendingReloadAction = null;
+
+            if (GetActiveWeapon() != weapon) yield break;   // 무기가 바뀌었으면 취소
+
+            if (apply != null) apply();
+            else weapon?.ReloadWeapon();
         }
 
         public override KShooterWeapon GetActiveShooterWeapon()
@@ -292,6 +319,12 @@ namespace Scripts.Controller.Player
             && Managers.Game.isPopups.TryGetValue(Define.Popup.Menu, out bool menuOpen)
             && menuOpen;
 
+        // 인벤토리가 열려 있는지. 열려 있으면 이동/사격/조준을 막는다. (메뉴와 달리 장비/퀵슬롯 조작은 허용)
+        bool InventoryOpen =>
+            Managers.Game.isPopups != null
+            && Managers.Game.isPopups.TryGetValue(Define.Popup.Inventory, out bool invOpen)
+            && invOpen;
+
         bool _dbgFireHeld; // TODO(디버그): 발사 입력 진단용 임시 필드. 원인 확인 후 제거.
 
         void Update()
@@ -313,6 +346,16 @@ namespace Scripts.Controller.Player
             // 대신 플레이어의 조작 입력만 막는다. 인벤토리와 달리 메뉴는 이동/조준/사격/상호작용을 모두 막는다.
             bool menuOpen = InputBlockedByMenu;
             if (menuOpen) BlockInputForMenu();
+
+            // 인벤토리: 이동/사격/조준만 막는다. 눌러 둔 발사 입력은 비워서 닫을 때 갑자기 발사되지 않게 한다.
+            bool inventoryOpen = InventoryOpen;
+            if (inventoryOpen && !menuOpen)
+            {
+                var invWeapon = GetPrimaryWeapon();
+                if (invWeapon != null && invWeapon.IsFiring) invWeapon.StopFiring();
+                _input.ConsumeFire();
+            }
+            bool moveBlocked = menuOpen || inventoryOpen;
 
             UnityEngine.Profiling.Profiler.BeginSample("PC.Sync");
             SyncEquippedWeapons();
@@ -338,13 +381,13 @@ namespace Scripts.Controller.Player
 
             //움직임
             UnityEngine.Profiling.Profiler.BeginSample("PC.Move");
-            _motor.SetSprintWanted(!menuOpen && _input.SprintHeld);
-            _motor.UpdateMove(menuOpen ? Vector2.zero : _input.MoveInput);
+            _motor.SetSprintWanted(!moveBlocked && _input.SprintHeld);
+            _motor.UpdateMove(moveBlocked ? Vector2.zero : _input.MoveInput);
             UnityEngine.Profiling.Profiler.EndSample();
 
             //총기
             UnityEngine.Profiling.Profiler.BeginSample("PC.Fire");
-            if (!Managers.Cursor.IsCursorFree)
+            if (!Managers.Cursor.IsCursorFree && !inventoryOpen)
             {
                 HandleFiring();
             }
@@ -410,7 +453,7 @@ namespace Scripts.Controller.Player
         void UpdateAiming()
         {
             bool wasAiming = _isAiming;
-            _isAiming = _input.ADSHeld && !InputBlockedByMenu && !_isUnarmed;
+            _isAiming = _input.ADSHeld && !InputBlockedByMenu && !InventoryOpen && !_isUnarmed;
 
             float aimingSpeed = GetPrimaryWeapon().AimingSpeed * (_isAiming ? 1f : -1f);
             _proceduralAnimation.aimWeight =
@@ -490,8 +533,10 @@ namespace Scripts.Controller.Player
                 return false;
             }
 
+            if (_pendingReload) return false;   // 이미 재장전 대기 중
             _pendingReload = true;
             _pendingReloadAction = applyOnEnd;
+            _reloadRequestTime = Time.time;
 
             if (force) weapon.ReloadForced();
             else weapon.Reload();

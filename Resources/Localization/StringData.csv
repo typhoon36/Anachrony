@@ -1,4 +1,5 @@
 ﻿ko,en,source
+"ko","en","source"
 "레이드 종료","Raid Ended","UI_AfterRaidTreatmentPopup"
 "체력 회복","Restore Health","UI_AfterRaidTreatmentPopup"
 "현재 건강 상태","Current Health Status","UI_AfterRaidTreatmentPopup"
@@ -791,3 +792,107 @@ Killed by {1}","UI_RaidDeathPopup.cs"
 "발전기를 돌릴 수 있겠소. 큰 도움이 되었소.","We can run the generator now. That was a big help.","QuestDialogue"
 "{0}발","{0}Rounds","UI_ShopBuySlot.cs"
 "수락 가능","Available","UI_ShopQuestSlot.cs"
+"탈출 중...","Extracting...","UI_PlayScene"
+"도주 횟수
+
+0","Run Throughs
+
+0","UI_InfoPanel"
+"생존률
+
+0","Survival Rate
+
+0","UI_InfoPanel"
+"평균 생존 시간
+
+0","Average Survival Time
+
+0","UI_InfoPanel"
+"중도 포기율
+
+0","Dropout Rate
+
+0","UI_InfoPanel"
+"캐릭터 만든지
+
+방금 전","Character Created
+
+Just now","UI_InfoPanel"
+"일반 통계","General Stats","UI_InfoPanel"
+"건강 및 신체 상태","Health & Physical Condition","UI_InfoPanel"
+"전투","Combat","UI_InfoPanel"
+"지금은 재장전할 수 없습니다.","Cannot reload right now.","PlayerController.cs"
+"재장전할 탄창/탄약이 없습니다.","No magazine/ammo to reload with.","PlayerController.cs"
+"{0} 수색 중...","Searching {0}...","ContainerLootItem.cs"
+"소지금(창고):  {0}","Funds (Stash):  {0}","UI_InsurancePopup.cs"
+"사용할 수 없는 위치입니다.","Cannot be used here.","UI_ItemContextMenu.cs"
+"보유 금액","Funds Available","UI_AfterRaidTreatmentPopup.cs"
+"{0}분 남음","{0} min left","UI_MapSelectScene.Faction.cs"
+"무작위로 배정된 스캐빈저로 레이드를 시작합니다.","Start the raid as a randomly assigned Scavenger.","UI_MapSelectScene.Faction.cs"
+"비용 : 
+ {0:N0}","Cost: 
+ {0:N0}","UI_MapSelectScene.Insurance.cs"
+"보험료가 부족합니다. (필요 {0:N0} / 보유 {1:N0})","Not enough funds for insurance. (Need {0:N0} / Have {1:N0})","UI_MapSelectScene.Insurance.cs"
+"보험에 가입할 아이템을 선택해주세요.","Select the items you want to insure.","UI_MapSelectScene.Insurance.cs"
+"키 입력 대기중...","Waiting for key input...","UI_KeyBindRow.cs"
+"교체할 공간이 없습니다.","No space to swap.","UI_ArmorSlot.cs"
+"공간이 없습니다.","Not enough space.","UI_ArmorSlot.cs"
+"알 수 없는 상인","Unknown Trader","UI_ItemBadage.cs"
+"보험 상인: {0}","Insurance Trader: {0}","UI_ItemBadage.cs"
+"이 상인은 매입하지 않습니다.","This trader does not buy this item.","UI_ItemTooltip.cs"
+"이미 다른 퀵슬롯에 등록된 아이템입니다.","This item is already assigned to another quick slot.","UI_QuickSlot.cs"
+"가입됨","Insured","UI_InsuranceItemSlot.cs"
+"소지품에 있는 아이템만 사용할 수 있습니다.","Only items in your inventory can be used.","UI_BodyPart.cs"
+"퀘스트 · {0} ({1}개)","Quest · {0} (x{1})","ItemUsageLookup.cs"
+"아이템을 선택하면 구매 현황이 표시됩니다.","Select an item to see its purchase status.","UI_ShopPopup.Buy.cs"
+"이 아이템은 구매 제한이 없습니다.","This item has no purchase limit.","UI_ShopPopup.Buy.cs"
+"남은 구매 가능 수량: {0}개","Remaining purchasable: {0}","UI_ShopPopup.Buy.cs"
+"판매","Sell","UI_ShopPopup.Sell.cs"
+"스태시 공간이 부족해 {0}개가 판매대에 남았습니다.","Not enough stash space; {0} item(s) were left on the sell grid.","UI_ShopPopup.Sell.cs"
+"판매대 공간이 부족합니다!","Not enough space on the sell grid!","UI_ShopPopup.Sell.cs"
+"탄창을 보관할 공간이 없습니다.","No space to store the magazine.","WeaponController.cs"
+"교체할 탄창을 보관할 공간이 없습니다.","No space to store the swapped magazine.","WeaponMagazineService.cs"
+"분리할 탄창이 없습니다.","No magazine to unload.","WeaponMagazineService.cs"
+"아벨","Abel","TraderData.Name"
+"지역 : 교외 군기지
+지역의 봉쇄를 담당하는 기지의 대위입니다.그를 믿을지는 당신의 선택입니다.","Location: Suburban military base
+Captain of the base in charge of sealing off the area. Whether to trust him is your call.","TraderData.Description"
+"다리아","Daria","TraderData.Name"
+"지역 : 중앙지역
+시립 병원의 외과 센터장입니다.","Location: Central District
+Head of surgery at the city hospital.","TraderData.Description"
+"렌","Ren","TraderData.Name"
+"지역 : 공장 근처 
+예전에는 항만 구역 세관 터미널의 직원으로 일하며 화물 처리 업무를 담당했습니다. 
+봉쇄가 시작되자 북부 터미널 주변의 값나가는 모든 것을 손에 넣기 위해 '불법' 조직을 결성하였습니다. ","Location: Near the factory 
+He used to work at the harbor-district customs terminal, handling cargo. 
+When the lockdown began, he formed an 'illegal' organization to get his hands on everything of value around the northern terminal. ","TraderData.Description"
+"루카","Luka","TraderData.Name"
+"지역 : 항구
+항구 구역으로 이어진 검문소들 중 한 곳에 배치되어있는 중앙평화유지군 보급 장교입니다.
+이 그룹은 사건 초기부터 어떤 군수품이건 사들였습니다.","Location: Harbor
+A supply officer of the Central Peacekeeping Force stationed at one of the checkpoints leading into the harbor district.
+This group has been buying up any kind of military supplies since the early days of the incident.","TraderData.Description"
+"하룬","Harun","TraderData.Name"
+"지역 : 지역 전역에 퍼진 거래소 네트워크
+익명으로 물건을 사고파는 거래소를 세우기 시작했습니다.
+신원을 숨긴 채로도 그는 전역에서 활동하는 조직된 밀수 네트워크를 구축하는데 성공하였습니다. ","Location: Exchange network spread across the region
+He began setting up exchanges where goods are bought and sold anonymously.
+Even while hiding his identity, he has built an organized smuggling network operating across the region. ","TraderData.Description"
+"현관","Entrance","Apartment.unity"
+"붕괴된 방","Collapsed Room","Apartment.unity"
+"레이드에서 획득","Found in Raid","UI_ItemBadage.cs"
+"맥주","Beer","Apartment.unity"
+"신진대사","Metabolism","SkillData"
+"주의력","Attention","SkillData"
+"스태미나의 최대량과 달리기 및 점프 동작 시 스태미나 소모량, 그리고 숨을 참거나 회복하는 속도에 영향을 미칩니다.","Affects maximum stamina, stamina consumption when running and jumping, and the speed at which you hold your breath and recover.","SkillData.Description"
+"건강한 신체는 레이드에서 입은 피해를 더 빨리 회복하게 하고, 골절 확률을 낮추며, 에너지 소모와 탈수 속도를 늦춥니다.","A healthy body recovers faster from damage taken in raids, lowers the chance of fractures, and slows energy loss and dehydration.","SkillData.Description"
+"이 스킬은 질병에 대한 저항력과 치료 효과에 영향을 미칩니다.","This skill affects resistance to illness and the effectiveness of treatment.","SkillData.Description"
+"점프, 달리기, 운반과 관련된 신체 활동이 개선됩니다.","Improves physical activities related to jumping, running, and carrying.","SkillData.Description"
+"출혈의 발생 확률과 신체의 손실로 인한 사망 확률을 줄여 생존 능력을 향상시킵니다.","Improves survivability by reducing the chance of bleeding and the chance of death from physical damage.","SkillData.Description"
+"음식과 음료의 긍정 효과가 커지고, 스팀·음식·물의 부정 효과 지속시간이 줄어듭니다. 엘리트 레벨에서는 탈진과 탈수로 인한 피해를 받지 않습니다.","Boosts the positive effects of food and drink, and shortens the duration of negative effects from stims, food, and water. At the Elite level, you take no damage from exhaustion and dehydration.","SkillData.Description"
+"컨테이너 수색과 루팅 속도가 빨라집니다. 엘리트 레벨에서는 절반의 시간으로 수색할 수 있습니다.","Speeds up container searching and looting. At the Elite level, you can search in half the time.","SkillData.Description"
+"본부에서 보낸 화물이 아파트 어딘가에서 사라졌소. 그 화물은 202호에 보관되어 있다고 들었는데, 문이 잠겨 있다는 보고가 있었소. 열쇠를 찾아오시오.나머지는 우리가 알아서 하지","The cargo sent from headquarters has vanished somewhere in the apartments. I heard it was stored in Room 202, but there were reports that the door is locked. Find the key. We'll handle the rest.","QuestData.Description"
+"이번엔 더 깊이 들어가야 하오.","This time you'll need to go deeper.","QuestDialogue"
+"화물이 보관된 곳의 문이 잠겨 있다고 하오. 그 열쇠를 찾아오시오.","I hear the door where the cargo is stored is locked. Find the key to it.","QuestDialogue"
+"보냈을때 화물이 무사하군. 본부에도 그렇게 보고하겠소.","The cargo is safe, as it was when it was sent. I'll report that to headquarters.","QuestDialogue"

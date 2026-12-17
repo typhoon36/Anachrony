@@ -41,32 +41,77 @@ public class DayNightCycle : MonoBehaviour
     [SerializeField, Range(0f, 1f)] float minAmbientIntensity = 0.05f; // 자정 최소 환경광(완전 암전 방지)
     [SerializeField, Range(0f, 1f)] float maxAmbientIntensity = 1f;    // 정오 환경광
 
+    [Header("하늘/안개/반사 (밤에 어두워지게)")]
+    [Tooltip("켜면 밤에 Skybox 노출·안개 색·반사 세기도 함께 낮춘다. (태양 세기만으로는 하늘이 계속 밝게 보임)")]
+    [SerializeField] bool dimSkyAndFog = true;
+    [SerializeField, Range(0f, 1f)] float minSkyExposure = 0.03f;   // 한밤 Skybox 노출 배율
+    [SerializeField, Range(0f, 1f)] float minFogBrightness = 0.04f; // 한밤 안개 밝기 배율
+    [SerializeField, Range(0f, 1f)] float minReflection = 0.05f;    // 한밤 환경 반사 세기
+
     public float CurrentHour24 { get; private set; }
+
+    bool _envCaptured;
+    bool _hourOverridden;   // SetHour()가 Awake()보다 먼저 불려도 선택한 시각이 startHour24로 덮이지 않게 한다.
+    Material _skyInstance;
+    float _baseSkyExposure = 1f;
+    bool _hasExposure;
+    Color _baseFogColor;
+    float _baseReflection = 1f;
+
+    // 씬 시작 시 값(낮 기준)을 한 번만 저장한다. 스카이박스는 에셋을 건드리지 않도록 런타임 복제본을 쓴다.
+    void CaptureEnvironment()
+    {
+        if (_envCaptured) return;
+        _envCaptured = true;
+
+        _baseFogColor = RenderSettings.fogColor;
+        _baseReflection = RenderSettings.reflectionIntensity;
+
+        if (RenderSettings.skybox != null)
+        {
+            _skyInstance = new Material(RenderSettings.skybox);
+            RenderSettings.skybox = _skyInstance;
+            _hasExposure = _skyInstance.HasProperty("_Exposure");
+            if (_hasExposure) _baseSkyExposure = _skyInstance.GetFloat("_Exposure");
+        }
+    }
+
+    // 씬에 저장된 커브/그라디언트가 Unity 기본값(0~1, 흰색 2키)이면 0~24시 기준이 아니라서
+    // 22시에도 값이 1(=낮)로 평가된다. 이런 값은 무시하고 기본 곡선으로 교체한다.
+    void EnsureCurves()
+    {
+        bool curveInvalid = intensityCurve == null || intensityCurve.length < 3
+                            || intensityCurve[intensityCurve.length - 1].time < 12f;
+        if (curveInvalid) intensityCurve = BuildDefaultIntensityCurve();
+
+        bool gradientInvalid = sunColorGradient == null || sunColorGradient.colorKeys.Length < 3;
+        if (gradientInvalid) sunColorGradient = BuildDefaultColorGradient();
+    }
+
+    void OnDestroy()
+    {
+        if (_skyInstance != null) Destroy(_skyInstance);
+    }
 
     // GameScene에서 맵 선택 화면(UI_MapSelectScene)이 정한 시각(Managers.Game.RaidHour)을
     // 반영할 때 호출. Awake() 이후(=startHour24로 이미 초기화된 뒤)에 덮어쓰는 용도라 별도 메서드로 분리.
     public void SetHour(float hour24)
     {
-        // GameScene 실행 순서상 이 스크립트의 Awake()보다 먼저 불릴 수도 있어서, 커브가 아직
-        // 없으면 여기서 한 번 더 보장한다(Awake에서 하는 것과 동일한 폴백).
-        if (intensityCurve == null || intensityCurve.length == 0)
-            intensityCurve = BuildDefaultIntensityCurve();
-        if (sunColorGradient == null || sunColorGradient.colorKeys.Length == 0)
-            sunColorGradient = BuildDefaultColorGradient();
+        // GameScene 실행 순서상 이 스크립트의 Awake()보다 먼저 불릴 수도 있어서 여기서도 보장한다.
+        EnsureCurves();
+        CaptureEnvironment();
 
+        _hourOverridden = true;
         CurrentHour24 = Mathf.Repeat(hour24, 24f);
         Apply();
     }
 
     void Awake()
     {
-        CurrentHour24 = Mathf.Repeat(startHour24, 24f);
+        if (!_hourOverridden) CurrentHour24 = Mathf.Repeat(startHour24, 24f);
 
-        if (intensityCurve == null || intensityCurve.length == 0)
-            intensityCurve = BuildDefaultIntensityCurve();
-
-        if (sunColorGradient == null || sunColorGradient.colorKeys.Length == 0)
-            sunColorGradient = BuildDefaultColorGradient();
+        EnsureCurves();
+        CaptureEnvironment();
     }
 
     void Update()
@@ -82,6 +127,8 @@ public class DayNightCycle : MonoBehaviour
 
     void Apply()
     {
+        if (sunLight == null) return;
+
         float t01 = CurrentHour24 / 24f; // 0~1 정규화
 
         // 태양 회전
@@ -96,6 +143,17 @@ public class DayNightCycle : MonoBehaviour
         // intensity01이 이미 반영하지만 완전히 꺼두면 밤에 아예 안 보이므로 최소 앰비언트를 유지한다.
         float ambient = Mathf.Lerp(minAmbientIntensity, maxAmbientIntensity, intensity01);
         RenderSettings.ambientIntensity = ambient;
+
+        if (!dimSkyAndFog) return;
+
+        // 하늘/안개/반사도 같은 비율로 어둡게
+        if (_hasExposure && _skyInstance != null)
+            _skyInstance.SetFloat("_Exposure", _baseSkyExposure * Mathf.Lerp(minSkyExposure, 1f, intensity01));
+
+        float fogK = Mathf.Lerp(minFogBrightness, 1f, intensity01);
+        RenderSettings.fogColor = new Color(_baseFogColor.r * fogK, _baseFogColor.g * fogK, _baseFogColor.b * fogK, _baseFogColor.a);
+
+        RenderSettings.reflectionIntensity = _baseReflection * Mathf.Lerp(minReflection, 1f, intensity01);
     }
 
     // 기본 광량 커브: 06시부터 서서히 밝아져 12시 최대, 18시부터 서서히 어두워져 24시~06시는 0.

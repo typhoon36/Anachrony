@@ -35,6 +35,9 @@ public class UI_MenuPopup : UI_Popup
     // 이 팝업은 Init() 끝에서 스스로 닫혀 풀로 반납(비활성)되므로 자체 Update()는 닫힌 뒤 실행되지 않는다.
     public void HandleEscape()
     {
+        // 컨테이너 창이 열려 있으면 메뉴 토글보다 먼저 그 창부터 닫는다.
+        if (UI_ContainerWindow.CloseTop()) return;
+
         // 메뉴 위에 다른 창(설정 등)이 열려 있으면 메뉴가 아니라 그 창부터 닫는다. (마지막에 연 창부터)
         if (Managers.Game.isPopups[Define.Popup.Menu] && Managers.UI.IsTopPopup(this) == false)
         {

@@ -33,8 +33,17 @@ public class PoolManager
             go.name = Original.name;
 
             // Poolable 컴포넌트 생성
-            return go.GetOrAddComponent<Poolable>();
+            Poolable poolable = go.GetOrAddComponent<Poolable>();
+
+            // UI는 재사용 시 원본 레이아웃으로 되돌릴 수 있게 프리팹 상태를 저장해 둔다.
+            poolable.CaptureRectSnapshot();
+
+            return poolable;
         }
+
+        // UI(RectTransform)인지 여부. UI는 SetParent의 worldPositionStays를 false로 써야 한다.
+        // (true면 월드 기준 위치/스케일을 유지하려고 크기·스케일·앵커 값이 바뀌어 레이아웃이 틀어진다)
+        static bool IsUi(Transform target) => target is RectTransform;
 
         public void PushCreate(int count = 5)
         {
@@ -53,7 +62,7 @@ public class PoolManager
             foreach (var p in poolable.GetComponents<IPoolable>())
                 p.OnReturnToPool();
 
-            poolable.transform.SetParent(Root);
+            poolable.transform.SetParent(Root, IsUi(poolable.transform) == false);
             poolable.gameObject.SetActive(false);
             poolable.IsUsing = false;
 
@@ -83,9 +92,16 @@ public class PoolManager
 
             // DontDestroyOnLoad 해제 용도 (SceneManager 객체를 이용).
             if (parent.IsNull())
-                poolable.transform.SetParent(Managers.Scene.CurrentScene.transform);
-            else
-                poolable.transform.SetParent(parent);
+            {
+                var scene = Managers.Scene.CurrentScene;
+                parent = scene != null ? scene.transform : null;
+            }
+
+            // UI는 worldPositionStays=false (3D 오브젝트는 기존처럼 월드 위치 유지)
+            poolable.transform.SetParent(parent, IsUi(poolable.transform) == false);
+
+            // 이전 사용에서 남은 앵커/크기/위치/스케일 잔여값을 프리팹 원본으로 복원 (부모에 붙인 뒤에 해야 한다)
+            poolable.RestoreRectSnapshot();
 
             poolable.IsUsing = true;
 

@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI;
+using TMPro;
 
 /*
  * File : UI_AfterRaidTreatmentPopup.cs
@@ -38,13 +40,44 @@ public class UI_AfterRaidTreatmentPopup : UI_Popup
     }
     #endregion
 
-    static string TitleMessage => Loc.Get("레이드 종료 - 치료");
-    static string BannerMessage => Loc.Get("상인에게 즉시 치료받을 항목을 고르세요. 꼭 받아야 하는 것은 아니며 스태시의 의료품으로도 회복할 수 있습니다. 총 비용은 우호도 레벨에 따라 달라집니다.");
+    static string TitleMessage
+        => Loc.Get("레이드 종료 - 치료");
+    static string BannerMessage
+        => Loc.Get("상인에게 즉시 치료받을 항목을 고르세요. 꼭 받아야 하는 것은 아니며 스태시의 의료품으로도 회복할 수 있습니다. 총 비용은 우호도 레벨에 따라 달라집니다.");
 
-    static string HealthyMessage => Loc.Get("캐릭터가 완전히 건강합니다.");
+    static string HealthyMessage
+        => Loc.Get("캐릭터가 완전히 건강합니다.");
 
 
     [SerializeField] UI_BodyPartStatus[] _bodyViews;
+
+    // 프리팹에 이름이 같은 TotalCostText가 두 개(ListHeader의 "치료 선택" 글자, FooterBar의 금액) 있어
+    // 이름 바인딩이 첫 번째(헤더)를 잡는다. 푸터 쪽을 부모 이름으로 따로 찾는다.
+    TMP_Text _totalCostText;
+
+    TMP_Text FindFooterText(string objectName)
+    {
+        foreach (TMP_Text t in GetComponentsInChildren<TMP_Text>(true))
+        {
+            if (t.gameObject.name != objectName) continue;
+            if (t.transform.parent != null && t.transform.parent.name == "FooterBar") return t;
+        }
+        return GetText((int)Texts.TotalCostText);   // 못 찾으면 기존 방식
+    }
+
+    // 프리팹의 CashLabel("보유 금액 : ")과 CashText가 FooterBar(가로 레이아웃, Force Expand)에서
+    // 서로 다른 칸을 차지해 간격이 벌어지고 숫자가 따로 놀았다.
+    // 라벨 오브젝트는 숨기고, CashText 한 칸에 "보유 금액 : 숫자"를 통째로 표시한다.
+    void HideCashLabel()
+    {
+        foreach (TMP_Text t in GetComponentsInChildren<TMP_Text>(true))
+        {
+            if (t.gameObject.name == "CashLabel") t.gameObject.SetActive(false);
+        }
+
+        TMP_Text cash = GetText((int)Texts.CashText);
+        if (cash != null) cash.textWrappingMode = TextWrappingModes.NoWrap;   // 긴 금액이 줄바꿈되지 않게
+    }
 
     TraderData _healer;
     Action _onBack;
@@ -62,6 +95,9 @@ public class UI_AfterRaidTreatmentPopup : UI_Popup
         BindObject(typeof(Gameobjects));
         BindText(typeof(Texts));
         BindButton(typeof(Buttons));
+
+        _totalCostText = FindFooterText("TotalCostText");
+        HideCashLabel();
 
         GetButton((int)Buttons.ResetButton)?.onClick.AddListener(OnClickReset);
         GetButton((int)Buttons.ApplyButton)?.onClick.AddListener(OnClickApply);
@@ -132,16 +168,43 @@ public class UI_AfterRaidTreatmentPopup : UI_Popup
 
         _rows.Clear();
 
+        // 프리팹의 VerticalLayoutGroup이 높이를 강제로 늘려(Force Expand Height) 행 1개가 영역 전체를 채우던 문제 방지
+        VerticalLayoutGroup vlg = content.GetComponent<VerticalLayoutGroup>();
+        if (vlg != null)
+        {
+            vlg.childAlignment = TextAnchor.UpperCenter;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+        }
+
         string symbol = CurrencyUtil.GetSymbol(_healer.preferredCurrency);
 
         foreach (TreatmentOption option in _options)
         {
             UI_TreatmentRow row = Managers.UI.MakeSubItem<UI_TreatmentRow>(content.transform);
+            row.transform.localScale = Vector3.one;
+            FixRowHeight(row);
             string amountText = option.kind == TreatmentKind.GeneralHealth ? $"{option.amount} HP" : "";
 
             row.SetInfo(option, AfterRaidTreatmentService.GetOptionName(option), amountText, $"{option.cost:N0}{symbol}", OnToggleOption);
             _rows.Add(row);
         }
+    }
+
+    // 행 높이를 프리팹 원본 높이(없으면 100)로 고정한다. 레이아웃 그룹이 임의로 늘리지 못하게 LayoutElement로 지정.
+    static void FixRowHeight(UI_TreatmentRow row)
+    {
+        RectTransform rt = row.GetComponent<RectTransform>();
+        float height = rt != null && rt.sizeDelta.y > 1f ? rt.sizeDelta.y : 100f;
+
+        LayoutElement le = row.GetComponent<LayoutElement>();
+        if (le == null) le = row.gameObject.AddComponent<LayoutElement>();
+
+        le.minHeight = height;
+        le.preferredHeight = height;
+        le.flexibleHeight = 0f;
     }
 
     void RefreshBanner()
@@ -169,12 +232,14 @@ public class UI_AfterRaidTreatmentPopup : UI_Popup
         int total = AfterRaidTreatmentService.GetSelectedCost(_options);
         int wealthInRub = Managers.Game.GetTotalWealthInRub();
 
-        GetText((int)Texts.CashText).text = $"{CurrencyExchange.ConvertFromRub(wealthInRub, currency):N0}{symbol}";
-        GetText((int)Texts.TotalCostText).text = $"{total:N0}{symbol}";
+        // 보유 금액 : 스태시 전체 자산을 치료사 선호 통화로 환산한 값 (아래 canPay 판정과 같은 기준)
+        GetText((int)Texts.CashText).text =
+            $"{Loc.Get("보유 금액")} : {CurrencyExchange.ConvertFromRub(wealthInRub, currency):N0}{symbol}";
+        _totalCostText.text = $"{total:N0}{symbol}";
 
         // 스태시 자동환전 기준으로 지불할 수 없으면 빨간색 (상점과 같은 판정)
         bool canPay = wealthInRub >= CurrencyExchange.ConvertToRub(total, currency);
-        GetText((int)Texts.TotalCostText).color = canPay ? Color.white : Color.red;
+        _totalCostText.color = canPay ? Color.white : Color.red;
     }
 
     // 이전: 치료 화면만 닫고 레이드 종료 팝업(2페이지)으로 돌아간다. 이미 치료한 내용은 그대로 유지된다.

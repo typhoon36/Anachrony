@@ -17,7 +17,8 @@ namespace Scripts.UI.SubItem
 
     public class UI_InfoPanel : MonoBehaviour
     {
-        [Header("레벨/경험치")]
+        [Header("닉네임/레벨/경험치")]
+        [SerializeField] TextMeshProUGUI _nicknameText;       // 비워 두면 자식 중 이름이 "NicknameText"인 텍스트를 자동으로 찾는다
         [SerializeField] TextMeshProUGUI _levelText;
         [SerializeField] TextMeshProUGUI _expText;
 
@@ -75,6 +76,17 @@ namespace Scripts.UI.SubItem
 
         void RefreshCharacter(StatsService stats)
         {
+            if (_nicknameText == null)
+            {
+                foreach (TextMeshProUGUI t in GetComponentsInChildren<TextMeshProUGUI>(true))
+                {
+                    if (t.name == "NicknameText") { _nicknameText = t; break; }
+                }
+            }
+
+            if (_nicknameText != null)
+                _nicknameText.text = Managers.Game.Name;
+
             if (_levelText != null)
                 _levelText.text = $"Lv. {stats.Level}";
 

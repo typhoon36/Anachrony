@@ -159,6 +159,18 @@ public sealed class ItemDataLoader
     }
 
     /// <summary>
+    /// UseItemData 시트의 MaxStack 열(한 칸에 겹칠 수 있는 최대 개수)을 읽습니다.
+    /// 열이 없거나 비어 있거나 0 이하이면 기존 기본값(99)을 씁니다.
+    /// </summary>
+    static int ParseMaxStack(string[] row, int index, int fallback = 99)
+    {
+        if (row.Length <= index) return fallback;
+
+        int value = CsvValueParser.ParseInt(row[index]);
+        return value > 0 ? value : fallback;
+    }
+
+    /// <summary>
     /// 사용 아이템 데이터를 로드합니다.
     /// </summary>
     void LoadUseItems(string data)
@@ -178,7 +190,7 @@ public sealed class ItemDataLoader
                 itemPrice = CsvValueParser.ParseInt(
                     row.Length > 5 ? row[5] : "0"),
                 itemDesc = row.Length > 6 ? row[6] : string.Empty,
-                itemMaxCount = 99,
+                itemMaxCount = ParseMaxStack(row, 18),
                 itemIcon = row.Length > 7
                     ? LoadItemIcon("UseItem|Use", row[7])
                     : null,
@@ -539,6 +551,10 @@ public sealed class ItemDataLoader
             if (row.Length > 23)
                 item.containerRows =
                     CsvValueParser.ParseInt(row[23]);
+
+            // ArmorData 시트 마지막 열 "ContainerLayout" (블록 레이아웃, 비워두면 균일 격자)
+            if (row.Length > 24)
+                item.containerLayout = row[24].Trim().Trim('"');
         });
     }
 

@@ -395,10 +395,6 @@ MonoBehaviour:
 
       https://assetstore.unity.com/packages/3d/props/industrial/wood-box-pack-15-objects-105811'
   - previewImage: {fileID: 21300000, guid: ed3390cf5833a394184903eddaa243f5, type: 3}
-    sourceText: 'Deadbody
-
-      https://assetstore.unity.com/packages/3d/characters/deadbody-3d-lite-394832'
-  - previewImage: {fileID: 21300000, guid: ed3390cf5833a394184903eddaa243f5, type: 3}
     sourceText: 'WasteOvergrowth
 
       https://assetstore.unity.com/packages/3d/environments/wasteovergrowth-comprehensive-trash-and-waste-pack-290387'
@@ -1010,14 +1006,14 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Image
   m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 0
+  m_Color: {r: 0.2688678, g: 0.2688678, b: 0.2688678, a: 1}
+  m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_Sprite: {fileID: 21300000, guid: 27486d8e35ee2534c9bc7a922e3255af, type: 3}
+  m_Sprite: {fileID: 21300000, guid: c4d37dfe32c7f8447b4e1b88168994d6, type: 3}
   m_Type: 0
   m_PreserveAspect: 0
   m_FillCenter: 1

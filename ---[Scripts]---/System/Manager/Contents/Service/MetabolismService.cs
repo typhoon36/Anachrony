@@ -1,3 +1,4 @@
+using Scripts.Contents.Scenes;
 using UnityEngine;
 
 /// <summary>
@@ -16,12 +17,41 @@ public class MetabolismService
 
     const float STIM_SIDE_EFFECT_THIRST_MULTIPLIER = 2f; //부작용
 
+    // 스태시 씬(은신처)에서만 배고픔/목마름이 천천히 차오른다. 이 동안에는 감소/굶주림 데미지를 멈춘다.
+    const float STASH_RECOVER_INTERVAL_SEC = 10f; // 회복 간격
+    const int STASH_RECOVER_AMOUNT = 10;          // 한 번에 차는 양
+    const float SCENE_CHECK_INTERVAL_SEC = 0.5f;  // 씬 종류 확인 간격 (CurrentScene이 매번 FindAnyObjectByType이라 캐시한다)
+
     float _reduceTime;
     float _penaltyTime;
+    float _recoverTime;
+    float _sceneCheckTime = SCENE_CHECK_INTERVAL_SEC; // 첫 Tick에 바로 확인
+    bool _isStashScene;
 
     // 정수 스탯에 반영하고 남은 소수 감소량 (정수로 버리면 3.5가 사실상 4가 되어 스킬 보정이 먹히지 않는다)
     float _hungerRemainder;
     float _thirstRemainder;
+
+    // ── UI 표시용: 분당 감소/회복량 ──────────────────────────────────────────────
+    /// <summary>스태시 씬이라 감소가 멈추고 회복 중인가.</summary>
+    public bool IsRecovering => _isStashScene;
+
+    /// <summary>스태시에서 분당 회복량.</summary>
+    public float RecoverPerMinute => STASH_RECOVER_AMOUNT * (60f / STASH_RECOVER_INTERVAL_SEC);
+
+    /// <summary>레이드 중 분당 배고픔 감소량. 스킬(에너지 소모 배율)을 반영한다.</summary>
+    public float GetHungerDrainPerMinute(StatsService stats)
+        => stats == null ? 0f : HUNGER_REDUCE_AMOUNT * stats.EnergyConsumptionMultiplier * (60f / REDUCE_INTERVAL_SEC);
+
+    /// <summary>레이드 중 분당 목마름 감소량. 스킬과 자극제 부작용(2배)을 반영한다.</summary>
+    public float GetThirstDrainPerMinute(StatsService stats, HealthService health)
+    {
+        if (stats == null) return 0f;
+
+        float amount = THIRST_REDUCE_AMOUNT * stats.EnergyConsumptionMultiplier;
+        if (health != null && health.IsStimSideEffectActive) amount *= STIM_SIDE_EFFECT_THIRST_MULTIPLIER;
+        return amount * (60f / REDUCE_INTERVAL_SEC);
+    }
 
     /// <summary>
     /// 매 프레임 호출합니다.
@@ -32,6 +62,17 @@ public class MetabolismService
 
         // 둘 다 0이면 감소하지 않음
         if (stats.MaxHunger <= 0 && stats.MaxThirst <= 0) return;
+
+        UpdateSceneCache(deltaTime);
+
+        // 스태시 씬: 천천히 회복만 하고, 감소/굶주림 데미지 타이머는 멈춘다.
+        if (_isStashScene)
+        {
+            RecoverInStash(deltaTime, stats);
+            return;
+        }
+
+        _recoverTime = 0f;
 
         _reduceTime += deltaTime;
         _penaltyTime += deltaTime;
@@ -48,6 +89,30 @@ public class MetabolismService
             _penaltyTime = 0f;
             ApplyDepletionDamage(stats, health);
         }
+    }
+
+    void UpdateSceneCache(float deltaTime)
+    {
+        _sceneCheckTime += deltaTime;
+        if (_sceneCheckTime < SCENE_CHECK_INTERVAL_SEC) return;
+
+        _sceneCheckTime = 0f;
+        BaseScene scene = Managers.Scene != null ? Managers.Scene.CurrentScene : null;
+        _isStashScene = scene != null && scene.SceneType == Define.Scene.Stash;
+    }
+
+    /// <summary>
+    /// 스태시 씬에서 STASH_RECOVER_INTERVAL_SEC마다 배고픔/목마름을 STASH_RECOVER_AMOUNT씩 채웁니다.
+    /// (Stats의 setter가 최대치로 Clamp 한다)
+    /// </summary>
+    void RecoverInStash(float deltaTime, StatsService stats)
+    {
+        _recoverTime += deltaTime;
+        if (_recoverTime < STASH_RECOVER_INTERVAL_SEC) return;
+
+        _recoverTime = 0f;
+        if (stats.MaxHunger > 0) stats.Hunger += STASH_RECOVER_AMOUNT;
+        if (stats.MaxThirst > 0) stats.Thirst += STASH_RECOVER_AMOUNT;
     }
 
     /// <summary>

@@ -315,14 +315,8 @@ namespace Scripts.Contents.Controllers.Player.Weapon
         // 탄창 확인 결과를 플레이 HUD에 보여준다. HUD가 아직 없으면(씬 단독 실행 등) 기존 안내 문구로 대신한다.
         void ShowMagCheck(string message, Color color)
         {
-            var playScene = Managers.Game._playScene;
-            if (playScene != null)
-            {
-                playScene.ShowMagCheck(message, color);
-                return;
-            }
-
-            Managers.UI.MakeSubItem<UI_Guide>().SetInfo(message, color);
+            // 탄창 확인은 Guide 토스트를 띄우지 않는다. HUD가 없으면 표시하지 않는다.
+            Managers.Game._playScene?.ShowMagCheck(message, color);
         }
 
         public virtual void ToggleAttachment()
@@ -507,7 +501,7 @@ namespace Scripts.Contents.Controllers.Player.Weapon
 
         public virtual void StartFiring()
         {
-           
+
             if (_isJammed)
             {
                 Managers.UI.MakeSubItem<UI_Guide>().SetInfo("무기가 고장난 상태입니다. 재장전하세요.", Color.red);
@@ -648,6 +642,28 @@ namespace Scripts.Contents.Controllers.Player.Weapon
             finally { _forceReload = false; }
         }
 
+        /// <summary>
+        /// 재장전 애니메이션이 재생 중(블렌드 진입 포함)이고 아직 끝나지 않았는지.
+        /// 상태 이름이 다른 무기(LMG/샷건/리볼버)는 override해서 해시를 추가한다.
+        /// </summary>
+        public virtual bool IsReloadAnimPlaying()
+        {
+            if (_characterAnimator == null) return false;
+
+            if (_characterAnimator.IsInTransition(0) &&
+                IsReloadStateHash(_characterAnimator.GetNextAnimatorStateInfo(0).shortNameHash))
+                return true;
+
+            AnimatorStateInfo cur = _characterAnimator.GetCurrentAnimatorStateInfo(0);
+            return IsReloadStateHash(cur.shortNameHash) && cur.normalizedTime < 0.95f;
+        }
+
+        protected virtual bool IsReloadStateHash(int hash)
+        {
+            return hash == FpsUtil.anim_ReloadEmpty._hash
+                || hash == FpsUtil.anim_ReloadTac._hash;
+        }
+
         public virtual void Reload()
         {
             // 잼 상태가 아니고, 이미 탄창/약실이 꽉 차있으면 재장전할 필요 없음.
@@ -744,6 +760,19 @@ namespace Scripts.Contents.Controllers.Player.Weapon
         public override int GetMaxAmmo()
         {
             return (loadedMagazine != null ? loadedMagazine.capacity : 0) + 1; // +1은 약실
+        }
+
+        // ── HUD 표시 전용 (타르코프 방식) ───────────────────────────────────
+        // 약실의 1발은 표시에서 뺀다. 30발 탄창이면 "29/30" + 약실 1발. (예전: 31/31, 101/101)
+        // GetActiveAmmo/GetMaxAmmo는 재장전 애니·LMG 탄띠 등 내부 로직이 쓰므로 그대로 두고, 표시용을 따로 둔다.
+        public virtual int GetDisplayAmmo()
+        {
+            return loadedMagazine != null ? loadedMagazine.currentAmmoCount : 0;
+        }
+
+        public virtual int GetDisplayMaxAmmo()
+        {
+            return loadedMagazine != null ? loadedMagazine.capacity : 0;
         }
 
         public override FireMode GetFireMode()

@@ -18,6 +18,7 @@ public static class Loc
     static Dictionary<string, string> s_en;
     static TMPro.TMP_FontAsset s_enFont;
     static bool s_enFontLoaded;
+    static readonly HashSet<string> s_missingLogged = new HashSet<string>(); // 누락 경고를 문구당 한 번만 찍기 위한 기록
 
     public static GameLanguage CurrentLanguage => Managers.Game.Setting.Language;
 
@@ -49,7 +50,30 @@ public static class Loc
         if (language == GameLanguage.Korean || string.IsNullOrEmpty(ko)) return ko;
 
         EnsureLoaded();
-        return s_en.TryGetValue(Normalize(ko), out string en) ? en : ko;
+        if (s_en.TryGetValue(Normalize(ko), out string en)) return en;
+
+        ReportMissing(ko);
+        return ko;
+    }
+
+    /// <summary>
+    /// 개발 중에만 동작: 영어인데 번역표에 없는 "한글 문구"를 콘솔에 문구당 한 번씩 알려준다.
+    /// 릴리즈 빌드에서는 호출 자체가 컴파일에서 빠진다. 숫자/영문만 있는 문자열은 무시한다.
+    /// </summary>
+    [System.Diagnostics.Conditional("UNITY_EDITOR")]
+    static void ReportMissing(string ko)
+    {
+        if (ContainsHangul(ko) == false) return;
+        if (s_missingLogged.Add(ko) == false) return;
+
+        Debug.LogWarning($"[Loc] 영어 번역 누락: \"{ko}\"  ->  StringData.csv 에 추가하세요. (Tools > Localization > Extract Korean Strings)");
+    }
+
+    static bool ContainsHangul(string s)
+    {
+        for (int i = 0; i < s.Length; i++)
+            if (s[i] >= '\uAC00' && s[i] <= '\uD7A3') return true;
+        return false;
     }
 
     /// <summary>영어 표시용 폰트. 지정하지 않았으면 null.</summary>
@@ -72,6 +96,7 @@ public static class Loc
         s_en = null;
         s_enFontLoaded = false;
         s_enFont = null;
+        s_missingLogged.Clear();
     }
 
     static string Normalize(string s) => s.Replace("\r\n", "\n");

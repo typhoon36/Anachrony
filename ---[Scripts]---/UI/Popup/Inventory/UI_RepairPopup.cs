@@ -106,7 +106,8 @@ public class UI_RepairPopup : UI_Popup
         if (_dropdown != null)
         {
             _dropdown.ClearOptions();
-            _dropdown.AddOptions(traders.ConvertAll(t => t.traderName));
+            _dropdown.AddOptions(traders.ConvertAll(t => Loc.Get(t.traderName)));
+            DropdownUtil.FitTemplate(_dropdown);
             _dropdown.SetValueWithoutNotify(0);
         }
 

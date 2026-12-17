@@ -102,10 +102,11 @@ namespace Scripts.UI.Scene
             dropdown.ClearOptions();
             List<string> options = new List<string>();
             foreach (TraderData t in _insuranceTraders)
-                options.Add(Loc.Format("{0} (보험료 {1})", t.traderName,
+                options.Add(Loc.Format("{0} (보험료 {1})", Loc.Get(t.traderName),
                     (t.insuranceRate *
                     (1f - Managers.Game.Trader.GetTraderLoyaltyDiscount(t.traderId))).ToString("P0")));
             dropdown.AddOptions(options);
+            DropdownUtil.FitTemplate(dropdown);
 
             dropdown.SetValueWithoutNotify(0);
             _selectedInsuranceTrader = _insuranceTraders.Count > 0 ? _insuranceTraders[0] : null;
@@ -238,6 +239,13 @@ namespace Scripts.UI.Scene
         {
             if (IsEmptyGear(item)) return;
             insurable.Add((item, 0));
+
+            // 무기에 꽂힌 탄창/튜브 탄창도 별도 보험 대상
+            if (item is WeaponItemData weapon)
+            {
+                if (!IsEmptyGear(weapon.AttachedMag)) insurable.Add((weapon.AttachedMag, 1));
+                if (!IsEmptyGear(weapon.TubeMag)) insurable.Add((weapon.TubeMag, 1));
+            }
         }
 
         void AddInsurableContents(List<(ItemData, int)> insurable, Dictionary<int, ItemData> source)
@@ -389,6 +397,7 @@ namespace Scripts.UI.Scene
             ShowGuide(Loc.Format("{0}개 아이템 보험 가입 완료 (-{1})", insuredCount, totalCost.ToString("N0")), Color.white);
             RefreshInsuranceItemList();   // 가입 완료된 항목은 체크 고정 + 비용 재계산
             RefreshInsuranceTraderInfo(); // 소지금 갱신
+            _equipmentPreview?.Refresh(); // 왼쪽 장비 미리보기의 보험 배지 즉시 반영
         }
         #endregion
     }

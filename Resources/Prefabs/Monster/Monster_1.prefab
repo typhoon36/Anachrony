@@ -5873,6 +5873,7 @@ GameObject:
   - component: {fileID: 7212455343318114174}
   - component: {fileID: 217211507881582643}
   - component: {fileID: -7877155158509156659}
+  - component: {fileID: -5952527418124542672}
   m_Layer: 8
   m_Name: Monster_1
   m_TagString: Untagged
@@ -5908,7 +5909,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f92f4e273d0c05b48a3786902333a813, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Scripts.Contents.Controllers.Monster.MonsterStat
-  _id: 0
+  _id: 1
   _name: 
   _maxHp: 0
   _dropExp: 0
@@ -5935,6 +5936,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Scripts.Contents.Controllers.Monster.MonsterHealth
   _searchDuration: 4
   _fallDurationSec: 0.7
+  _deathClipTimeoutSec: 2.5
+  _deathClipDetectGraceSec: 0.4
   _maxHp: 400
 --- !u!82 &217211507881582643
 AudioSource:
@@ -6062,10 +6065,34 @@ MonoBehaviour:
   _meleeBleedChance: 0.25
   _attackDamage: 15
   _attackPenetration: 10
+  _minMeleePenetration: 100
+  _randomHitPartWhenUntagged: 1
   _aimHeight: 1.2
   _hitMask:
     serializedVersion: 2
     m_Bits: 128
+--- !u!195 &-5952527418124542672
+NavMeshAgent:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2711890309593448496}
+  m_Enabled: 1
+  m_AgentTypeID: 0
+  m_Radius: 0.5
+  m_Speed: 3.5
+  m_Acceleration: 8
+  avoidancePriority: 50
+  m_AngularSpeed: 120
+  m_StoppingDistance: 0
+  m_AutoTraverseOffMeshLink: 1
+  m_AutoBraking: 1
+  m_AutoRepath: 1
+  m_Height: 2
+  m_BaseOffset: 0
+  m_WalkableMask: 4294967295
+  m_ObstacleAvoidanceType: 4
 --- !u!1 &2722117398194982605
 GameObject:
   m_ObjectHideFlags: 0
@@ -6906,7 +6933,7 @@ Animator:
   m_Enabled: 1
   m_Avatar: {fileID: 9000000, guid: 86eb473ebf2deef4b82084f07823747d, type: 3}
   m_Controller: {fileID: 9100000, guid: 0d44d4552963eaf4983ed69e1344850a, type: 2}
-  m_CullingMode: 1
+  m_CullingMode: 0
   m_UpdateMode: 0
   m_ApplyRootMotion: 1
   m_LinearVelocityBlending: 0
@@ -6929,7 +6956,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f73852743fb00b141ba1f8cf4c8bf358, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MonsterFootstepReceiver
-  _hearRadius: 6
+  _audibleRange: 8
   _footstepSoundPrefix: Footstep/Default_
 --- !u!136 &5883682248041848251
 CapsuleCollider:

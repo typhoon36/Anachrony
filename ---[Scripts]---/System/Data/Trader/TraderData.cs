@@ -30,6 +30,10 @@ public class TraderData : ScriptableObject
     public bool buysAnyItem = true;
     public List<Define.ItemType> buyableItemTypes;
 
+    [Header("재고 새로고침")]
+    [Tooltip("재고가 새로고침되는 간격(분). 0이면 상인 Id 기준 기본 표(TraderService.DEFAULT_RESTOCK_MINUTES)를 쓴다. 상인마다 다르게 주면 새로고침 시각이 어긋난다.")]
+    [Min(0f)] public float restockIntervalMinutes = 0f;
+
     [Header("카르마 연동")]
     public bool isFence = false;
 

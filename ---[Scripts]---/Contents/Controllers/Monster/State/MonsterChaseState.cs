@@ -24,7 +24,8 @@ public sealed class MonsterChaseState : IMonsterState
         if (!_memory.HasTarget) return;
 
         // 목표 위치로 이동
-        _moveAction.MoveTo(_memory.CurrentTarget.position);
+        // 공격 사거리의 80% 지점에서 멈춰 CharacterController와 겹치지 않게 한다 (겹치면 플레이어가 밀려남)
+        _moveAction.MoveTo(_memory.CurrentTarget.position, 1f, _context.Monster.AttackRange * 0.8f);
     }
 
     public void Exit() { }

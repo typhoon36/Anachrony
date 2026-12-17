@@ -10,8 +10,25 @@ public class UI_ArmorSlot : UI_ItemDragSlot, IGridDropTarget
 {
     public Define.ArmorType armorType = Define.ArmorType.Unknown;
     public ArmorItemData armorItem;
+    [SerializeField] UI_ItemBadge _badge;   // 보험/인레이드 배지
     enum NameTexts { ItemNameText, }
-    public bool CanAccept(ItemData item) => item is ArmorItemData a && a.armorType == armorType;
+    public bool CanAccept(ItemData item)
+      => (item is ArmorItemData a && a.armorType == armorType && !ArmorEquipRules.HasConflict(a))
+      || CanStoreInEquipped(item);
+
+    // 장착 중인 조끼/배낭/파우치 아이콘 위에 일반 아이템을 놓으면 그 안의 빈 칸에 넣는다.
+    UI_GridContainer GetEquippedGrid(ItemData item)
+    {
+        if (item == null || armorItem == null || !armorItem.HasContainer || item == armorItem) return null;
+        if (item is ArmorItemData same && same.armorType == armorType) return null;   // 같은 종류 방어구는 장착/교체 규칙이 담당
+        return UI_InvenPopup.Instance != null ? UI_InvenPopup.Instance.GetEquipmentGrid(armorType) : null;
+    }
+
+    bool CanStoreInEquipped(ItemData item)
+    {
+        UI_GridContainer grid = GetEquippedGrid(item);
+        return grid != null && grid.HasSpaceFor(item);
+    }
 
     public override void SetInfo()
     {
@@ -29,7 +46,22 @@ public class UI_ArmorSlot : UI_ItemDragSlot, IGridDropTarget
 
     public void OnGridItemDropped(UI_GridItem gridItem)
     {
+        UI_GridContainer equippedGrid = GetEquippedGrid(gridItem.Item);
+        if (equippedGrid != null)
+        {
+            StoreInEquippedGrid(gridItem, equippedGrid);
+            return;
+        }
+
         ArmorItemData incoming = gridItem.Item as ArmorItemData;
+
+        // Alt+클릭/더블클릭/메뉴 장착은 CanAccept를 거치지 않으므로 여기서도 막는다. (방탄 리그 <-> 방탄복)
+        if (ArmorEquipRules.HasConflict(incoming))
+        {
+            Managers.UI.MakeSubItem<UI_Guide>().SetInfo(Loc.Get(ArmorEquipRules.ConflictMessage), Color.yellow);
+            return;
+        }
+
         ItemData prevItem = item;
 
         UI_GridContainer srcContainer = gridItem.Container;
@@ -52,6 +84,34 @@ public class UI_ArmorSlot : UI_ItemDragSlot, IGridDropTarget
         }
 
         AddItem(incoming);
+    }
+    void StoreInEquippedGrid(UI_GridItem gridItem, UI_GridContainer grid)
+    {
+        UI_GridContainer source = gridItem.Container;
+        if (source == null || source == grid) return;   // 이미 그 안에 있으면 할 일 없음(원위치 복귀)
+
+        ItemData moving = gridItem.Item;
+        if (!grid.HasSpaceFor(moving))
+        {
+            Managers.UI.MakeSubItem<UI_Guide>().SetInfo(Loc.Get("공간이 없습니다."), Color.red);
+            return;
+        }
+
+        // 컨테이너 간 이동(MoveWholeItem)과 같은 순서: 원본 제거 -> 대상 추가. 제거 이벤트가 새 배치를 지우지 않게 한다.
+        gridItem.RestoreRotationForRemoval();
+        Vector2Int origin = source._placed.TryGetValue(gridItem, out Vector2Int p) ? p : Vector2Int.zero;
+        bool originRotated = gridItem.IsRotated;
+        source.RemoveItem(gridItem);
+
+        if (!grid.TryAdd(moving))
+        {
+            source.AddItem(moving, origin.x, origin.y, originRotated);   // 롤백
+            Managers.UI.MakeSubItem<UI_Guide>().SetInfo(Loc.Get("공간이 없습니다."), Color.red);
+            return;
+        }
+
+        if (source.IsLootSource && !grid.IsLootSource)
+            UI_GridItem.NotifyLooted(moving);
     }
 
     /// <summary>
@@ -105,8 +165,9 @@ public class UI_ArmorSlot : UI_ItemDragSlot, IGridDropTarget
             return;
         }
 
-        // 장비 해제(Alt + 좌클릭)
-        if (Input.GetKey(KeyCode.LeftAlt) && eventData.button == PointerEventData.InputButton.Left)
+        // 장비 해제(Alt 또는 Ctrl + 좌클릭 - 타르코프 빠른 이동)
+        if ((Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+            && eventData.button == PointerEventData.InputButton.Left)
         {
             bool moved = UI_InvenPopup.Instance != null
                 && UI_InvenPopup.Instance.TryUnequipToCarried(item, this, null);
@@ -227,6 +288,7 @@ public class UI_ArmorSlot : UI_ItemDragSlot, IGridDropTarget
         TextMeshProUGUI nameText = GetText(typeof(NameTexts), (int)NameTexts.ItemNameText);
         if (nameText.IsNull() == true) return;
 
-        nameText.text = item.IsNull() ? "" : Loc.Get(item.itemName);
+        nameText.text = item.IsNull() ? "" : ItemNameUtil.Build(item);
+        _badge?.Refresh(item);
     }
 }

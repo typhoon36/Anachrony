@@ -110,11 +110,31 @@ public class UI_QuickSlot : MonoBehaviour, IGridDropTarget, IBeginDragHandler, I
         }
     }
 
-    public bool CanAccept(ItemData item) => !isWeaponSlotReserved && !_isWeaponSlot && item is UseItemData u && u.CanQuickSlot;
+    public bool CanAccept(ItemData item) => !isWeaponSlotReserved && !_isWeaponSlot && item is UseItemData u && u.CanQuickSlot
+                                            && !IsRegisteredInOtherSlot(item);
+
+    // 같은 아이템이 이미 다른 퀵슬롯에 등록돼 있는지 (한 아이템은 퀵슬롯 하나에만 등록 가능)
+    bool IsRegisteredInOtherSlot(ItemData item)
+    {
+        var list = Managers.Game.QuickSlotList;
+        if (item == null || list == null) return false;
+
+        foreach (var kv in list)
+            if (kv.Key != key && ReferenceEquals(kv.Value, item)) return true;
+
+        return false;
+    }
 
     public void OnGridItemDropped(UI_GridItem gridItem)
     {
         if (isWeaponSlotReserved) return;
+
+        if (IsRegisteredInOtherSlot(gridItem.Item))
+        {
+            Managers.UI.MakeSubItem<UI_Guide>().SetInfo("이미 다른 퀵슬롯에 등록된 아이템입니다.", Color.red);
+            return;
+        }
+
         SetUseItem(gridItem.Item);
         Managers.Game.QuickSlotList[key] = _item;
         RefreshAll();

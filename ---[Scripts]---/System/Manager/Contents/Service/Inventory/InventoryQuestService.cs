@@ -60,14 +60,55 @@ public class InventoryQuestService
             }
         }
 
-        if (_gameData.QuestStorageItem == null) return total;
-
-        foreach (ItemData item in _gameData.QuestStorageItem.Values)
+        if (_gameData.QuestStorageItem != null)
         {
-            if (Matches(item, itemId, requireFoundInRaid)) total += StackOf(item);
+            foreach (ItemData item in _gameData.QuestStorageItem.Values)
+            {
+                if (Matches(item, itemId, requireFoundInRaid)) total += StackOf(item);
+            }
+        }
+
+        // 퀘스트 전용 아이템(8011 등) 외의 일반 아이템은 스태시/소지 그리드에서 센다.
+        return total + CountInNormalStorage(itemId, requireFoundInRaid);
+    }
+
+    /// <summary>일반 보관 그리드(스태시·파우치·조끼·주머니·배낭)의 수량. 인벤 팝업이 없으면 GameData로 센다.</summary>
+    int CountInNormalStorage(int itemId, bool requireFoundInRaid)
+    {
+        int total = 0;
+        List<UI_GridContainer> live = new List<UI_GridContainer>(UI_InvenPopup.GetStorageGridsForQuest());
+
+        if (live.Count > 0)
+        {
+            foreach (UI_GridContainer container in live)
+            {
+                foreach (UI_GridItem gridItem in container.GetPlacedItems())
+                {
+                    if (gridItem != null && Matches(gridItem.Item, itemId, requireFoundInRaid))
+                        total += StackOf(gridItem.Item);
+                }
+            }
+            return total;
+        }
+
+        foreach (Dictionary<int, ItemData> dict in NormalStorageDictionaries())
+        {
+            foreach (ItemData item in dict.Values)
+            {
+                if (Matches(item, itemId, requireFoundInRaid)) total += StackOf(item);
+            }
         }
 
         return total;
+    }
+
+    IEnumerable<Dictionary<int, ItemData>> NormalStorageDictionaries()
+    {
+        if (_gameData.InvenItem != null) yield return _gameData.InvenItem;       // 스태시
+        if (_gameData.PouchItem != null) yield return _gameData.PouchItem;
+        if (_gameData.RigItem != null) yield return _gameData.RigItem;
+        if (_gameData.PocketItem != null) yield return _gameData.PocketItem;
+        if (_gameData.BackpackItem != null) yield return _gameData.BackpackItem;
     }
 
     #endregion
@@ -170,18 +211,39 @@ public class InventoryQuestService
 
         int remaining = count;
 
-        ConsumeFromQuestGrids(itemId, requireFoundInRaid, ref remaining);
+        ConsumeFromGrids(UI_GridContainer.QuestItemContainers, itemId, requireFoundInRaid, ref remaining);
 
         if (remaining > 0 && _gameData.QuestStorageItem != null)
             ConsumeFromQuestStorage(itemId, requireFoundInRaid, ref remaining);
 
+        if (remaining > 0) ConsumeFromNormalStorage(itemId, requireFoundInRaid, ref remaining);
+
         return remaining <= 0;
     }
 
-    /// <summary>퀘스트 인벤토리 그리드에서 remaining만큼 차감한다. (스택이 비면 슬롯을 제거)</summary>
-    static void ConsumeFromQuestGrids(int itemId, bool requireFoundInRaid, ref int remaining)
+    /// <summary>일반 보관 그리드에서 차감한다. 라이브 그리드가 있으면 그리드에서, 없으면 GameData에서.</summary>
+    void ConsumeFromNormalStorage(int itemId, bool requireFoundInRaid, ref int remaining)
     {
-        foreach (UI_GridContainer container in UI_GridContainer.QuestItemContainers)
+        List<UI_GridContainer> live = new List<UI_GridContainer>(UI_InvenPopup.GetStorageGridsForQuest());
+
+        if (live.Count > 0)
+        {
+            ConsumeFromGrids(live, itemId, requireFoundInRaid, ref remaining);
+            UI_InvenPopup.SaveStorageNow(); // 그리드 변경을 GameData에 반영 (다음 저장/복원에서 되살아나지 않게)
+            return;
+        }
+
+        foreach (Dictionary<int, ItemData> dict in NormalStorageDictionaries())
+        {
+            if (remaining <= 0) break;
+            ConsumeFromDictionary(dict, itemId, requireFoundInRaid, ref remaining);
+        }
+    }
+
+    /// <summary>그리드 목록에서 remaining만큼 차감한다. (스택이 비면 슬롯을 제거)</summary>
+    static void ConsumeFromGrids(IEnumerable<UI_GridContainer> containers, int itemId, bool requireFoundInRaid, ref int remaining)
+    {
+        foreach (UI_GridContainer container in containers)
         {
             if (container == null || remaining <= 0) continue;
 
@@ -213,10 +275,14 @@ public class InventoryQuestService
 
     /// <summary>퀘스트 창고에서 remaining만큼 차감한다. (스택이 비면 항목을 제거)</summary>
     void ConsumeFromQuestStorage(int itemId, bool requireFoundInRaid, ref int remaining)
+        => ConsumeFromDictionary(_gameData.QuestStorageItem, itemId, requireFoundInRaid, ref remaining);
+
+    /// <summary>GameData 딕셔너리에서 remaining만큼 차감한다. (스택이 비면 항목을 제거)</summary>
+    static void ConsumeFromDictionary(Dictionary<int, ItemData> storage, int itemId, bool requireFoundInRaid, ref int remaining)
     {
         List<int> removeKeys = new List<int>();
 
-        foreach (KeyValuePair<int, ItemData> pair in _gameData.QuestStorageItem)
+        foreach (KeyValuePair<int, ItemData> pair in storage)
         {
             if (remaining <= 0) break;
 
@@ -238,7 +304,7 @@ public class InventoryQuestService
         }
 
         foreach (int key in removeKeys)
-            _gameData.QuestStorageItem.Remove(key);
+            storage.Remove(key);
     }
 
     /// <summary>

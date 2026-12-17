@@ -18,6 +18,11 @@ namespace Scripts.Contents
         [SerializeField] int requiredQuestId = 0;
         [SerializeField] string _itemNameOverride = "";
 
+        // Auto: DataManager.WorldPlacedOnlyItemIds(현재 8011만)는 퀘스트 전용 그리드, 그 외 전부 일반 인벤토리.
+        // 무기/방어구/열쇠/다른 잡템은 Auto에서 일반 인벤토리로 간다.
+        public enum PickupDestination { Auto, Inventory, QuestGrid }
+        [SerializeField] PickupDestination _destination = PickupDestination.Auto;
+
         bool _consumed;
 
         public string InteractionVerb => Loc.Get("줍기");
@@ -63,7 +68,17 @@ namespace Scripts.Contents
             item.itemCount = Mathf.Max(1, itemCount);
             item.isFoundInRaid = true;
 
-            if (!UI_InvenPopup.TryPickupWorldItem(item))
+            bool toQuestGrid = _destination == PickupDestination.QuestGrid
+                || (_destination == PickupDestination.Auto && DataManager.WorldPlacedOnlyItemIds.Contains(item.id));
+
+            // 퀘스트 그리드는 isQuestItem인 아이템만 받는다. (판매/버리기 불가, 제출 집계 대상)
+            item.isQuestItem = toQuestGrid;
+
+            bool picked = toQuestGrid
+                ? UI_InvenPopup.TryPickupQuestItem(item)
+                : UI_InvenPopup.TryPickupWorldItem(item);
+
+            if (!picked)
             {
                 Managers.UI.MakeSubItem<UI_Guide>().SetInfo("공간이 부족합니다!", Color.yellow);
                 return;

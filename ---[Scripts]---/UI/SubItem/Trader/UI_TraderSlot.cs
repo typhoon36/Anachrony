@@ -96,7 +96,7 @@ namespace Scripts.UI.SubItem
             TextMeshProUGUI nameText = GetObject(typeof(Texts), (int)Texts.TraderNameText)?.GetComponent<TextMeshProUGUI>();
             if (nameText != null)
             {
-                nameText.text = traderData.traderName;
+                nameText.text = Loc.Get(traderData.traderName);
             }
 
             RefreshLoyalty();

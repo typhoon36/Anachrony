@@ -31,6 +31,10 @@ public class UseItemData : ItemData
     // 지혈대(Tourniquet) 전용 - 압박 유지 시간(이 시간 동안 해당 사지 이동 페널티).
     public float tourniquetDuration = 0f;
 
+    // 메디킷이 출혈을 치료할 때 용량(HP 풀)에서 깎이는 비용. 타르코프 IFAK 기준(가벼운 출혈 30, 심한 출혈 210).
+    public const int LightBleedCost = 30;
+    public const int HeavyBleedCost = 210;
+
     // 사용 채널링(시전) 시간(초).
     // 음식/음료(Food/Drink)는 0이라 MedicalService가 즉시 적용한다.
     public float ChannelDuration => useType switch
@@ -40,7 +44,7 @@ public class UseItemData : ItemData
         Define.UseType.MediKit => 3f,
         Define.UseType.PainKiller => 1.5f,
         Define.UseType.SurgeryKit => 15f,
-        Define.UseType.Tourniquet => 1f,
+        Define.UseType.Tourniquet => 3f,   // 타르코프 CAT 지혈대 사용 시간 3초
         _ => 0f,
     };
     public enum UseResult
@@ -75,17 +79,40 @@ public class UseItemData : ItemData
                 Managers.Game.GetPart(targetPart.Value).RemoveState(Define.BodyState.Fracture);
                 return Consume(1);
 
-            // 메디킷 - useValue만큼 회복하고, 그만큼 용량 풀에서 차감.
-            // 남은 용량보다 useValue가 크면(마지막 사용) 남은 만큼만 회복하고 소진 처리.
+            // 메디킷 (타르코프 방식) - 사용하면 대상 부위의 출혈부터 자동 치료한다(심한 출혈 -> 가벼운 출혈).
+            // 출혈 치료 비용만큼 용량(HP 풀)이 깎이고, 용량이 모자라면 그 출혈은 치료하지 못한다.
+            // 남은 용량으로 1회 최대 useValue까지, 부위가 잃은 체력만큼만 회복한다 (이미 가득 찬 부위에 용량을 낭비하지 않음).
             // 실제 회복량은 Vitality 스킬 효율(HealEfficiencyMultiplier)만큼 더 붙는다.
             case Define.UseType.MediKit:
                 {
                     if (targetPart == null) return UseResult.Failed;
-                    int poolAmount = Mathf.Min(useValue, currentValue);
-                    int healAmount = Mathf.RoundToInt(poolAmount * Managers.Game.HealEfficiencyMultiplier);
-                    Managers.Game.GetPart(targetPart.Value).Heal(healAmount);
-                    Managers.Game.AddVitalitySkillExp(poolAmount);
-                    return Consume(poolAmount);
+                    BodyPartHealth bp = Managers.Game.GetPart(targetPart.Value);
+                    int spent = 0;
+
+                    if (bp.HasState(Define.BodyState.HeavyBleed) && currentValue - spent >= HeavyBleedCost)
+                    {
+                        bp.RemoveState(Define.BodyState.HeavyBleed);
+                        spent += HeavyBleedCost;
+                    }
+
+                    if (bp.HasState(Define.BodyState.LightBleed) && currentValue - spent >= LightBleedCost)
+                    {
+                        bp.RemoveState(Define.BodyState.LightBleed);
+                        spent += LightBleedCost;
+                    }
+
+                    int missingHp = Mathf.Max(0, bp.maxHp - bp.currentHp);
+                    int poolAmount = Mathf.Min(Mathf.Min(useValue, currentValue - spent), missingHp);
+                    if (poolAmount > 0)
+                    {
+                        int healAmount = Mathf.RoundToInt(poolAmount * Managers.Game.HealEfficiencyMultiplier);
+                        bp.Heal(healAmount);
+                        Managers.Game.AddVitalitySkillExp(poolAmount);
+                        spent += poolAmount;
+                    }
+
+                    if (spent <= 0) return UseResult.Failed;
+                    return Consume(spent);
                 }
 
             // 수술킷 - 파괴된 부위 복구. 최대 체력 30% 영구 삭감 후 1 HP로 부활.
@@ -147,6 +174,30 @@ public class UseItemData : ItemData
         return UseResult.Failed;
     }
 
+    // 이 부위에 이 아이템을 쓸 수 있는지 (부위 자동 선정과 HealthPanel 드롭 지정이 같은 기준을 쓴다).
+    // 부위가 필요 없는 타입(음식/음료/진통제/스팀)은 부위와 무관하므로 호출하지 않는다.
+    public bool CanUseOn(Define.BodyPart part)
+    {
+        BodyPartHealth bp = Managers.Game.GetPart(part);
+
+        if (useType == Define.UseType.SurgeryKit)
+            return bp.IsDestroyed;
+
+        if (bp.IsDestroyed) return false;
+
+        switch (useType)
+        {
+            case Define.UseType.Bandage: return bp.HasState(Define.BodyState.LightBleed);
+            case Define.UseType.Tourniquet: return bp.HasState(Define.BodyState.HeavyBleed);
+            case Define.UseType.Splint: return bp.HasState(Define.BodyState.Fracture);
+            case Define.UseType.MediKit:
+                return bp.currentHp < bp.maxHp
+                    || (bp.HasState(Define.BodyState.HeavyBleed) && currentValue >= HeavyBleedCost)
+                    || (bp.HasState(Define.BodyState.LightBleed) && currentValue >= LightBleedCost);
+            default: return false;
+        }
+    }
+
     public override bool CanQuickSlot => true;
 
     public override void OnQuickSlot()
@@ -163,13 +214,14 @@ public class UseItemData : ItemData
 
     // amount는 이번에 실제로 적용된 주 효과량(useValue를 다 못 채운 마지막 사용일 수도 있음).
     // 교차 효과도 같은 비율로 깎아서 적용한다 (예: 용량이 반만 남았으면 교차 효과도 반만).
+    // subEffectValue가 음수면 반대편 수치를 깎는다 (0은 무시, 허기/갈증은 0~Max로 클램프됨).
     void ApplySubEffect(int amount)
     {
-        if (subEffectType == Define.UseType.Unknown || subEffectValue <= 0 || useValue <= 0)
+        if (subEffectType == Define.UseType.Unknown || subEffectValue == 0 || useValue <= 0)
             return;
 
         int scaledAmount = Mathf.RoundToInt(subEffectValue * ((float)amount / useValue));
-        if (scaledAmount <= 0)
+        if (scaledAmount == 0)
             return;
 
         switch (subEffectType)

@@ -80,6 +80,9 @@ MonoBehaviour:
   - itemId: 6006
     maxStock: -1
     maxBuyLimit: -1
+  - itemId: 6007
+    maxStock: -1
+    maxBuyLimit: -1
   - itemId: 3008
     maxStock: -1
     maxBuyLimit: -1
@@ -120,9 +123,6 @@ MonoBehaviour:
     maxStock: -1
     maxBuyLimit: -1
   - itemId: 8012
-    maxStock: -1
-    maxBuyLimit: -1
-  - itemId: 6007
     maxStock: -1
     maxBuyLimit: -1
   buysAnyItem: 1

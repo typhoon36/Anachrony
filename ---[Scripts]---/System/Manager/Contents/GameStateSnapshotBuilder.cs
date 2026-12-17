@@ -87,6 +87,10 @@ public static class GameStateSnapshotBuilder
 
         data.WalletData =
             GameManager.ToDictionary<Define.Currency, int>(data.Wallet);
+
+        // 상인 재고 새로고침 일정/재고 (게임을 꺼도 타이머가 이어지도록 절대 시각으로 저장)
+        data.TraderRestockData =
+            game.Trader?.ExportRestockState() ?? new List<TraderRestockSave>();
     }
 
     /// <summary>

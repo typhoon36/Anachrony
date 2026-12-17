@@ -6,8 +6,6 @@ using @Scripts.UI.Scene;
 
 public class UIManager
 {
-    int _order = 10;
-
     List<UI_Popup> _popupList = new List<UI_Popup>();
     UI_Scene _sceneUI = null;
 
@@ -32,16 +30,34 @@ public class UIManager
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
         canvas.overrideSorting = true;
 
+        // 해상도/비율이 바뀌어도 UI가 잘리지 않도록 CanvasScaler Match를 자동 조정
+        if (go.GetComponent<UnityEngine.UI.CanvasScaler>() != null)
+            ComponentUtil.GetOrAddComponent<UI_CanvasFit>(go);
+
         if (sort)
             SetOrder(canvas);
         else
             canvas.sortingOrder = 0;
     }
 
+    // 이 값 이상의 sortingOrder는 컨테이너 창(20000)/컨텍스트(28000)/툴팁(29000)/가이드(30000) 같은 고정 오버레이 구간이다.
+    const int FixedOrderFloor = 20000;
+
     public void SetOrder(Canvas canvas)
     {
-        canvas.sortingOrder = _order;
-        _order++;
+        // 현재 열린 팝업의 최대 order + 1 (카운터 방식은 닫는 순서/씬 전환에 따라 어긋남)
+        // 컨텍스트 메뉴(28000) 같은 "고정 order" 팝업이 목록에 있으면 max가 28000으로 올라가,
+        // 그 뒤에 (재)오픈되는 팝업은 28001+가 되고 먼저 열려 있던 팝업은 그 뒤로 가려진다. 고정 구간은 제외한다.
+        int max = 9;
+        foreach (UI_Popup p in _popupList)
+        {
+            if (p == null) continue;
+            Canvas c = p.GetComponent<Canvas>();
+            if (c == null || c == canvas) continue;
+            if (c.sortingOrder >= FixedOrderFloor) continue;
+            if (c.sortingOrder > max) max = c.sortingOrder;
+        }
+        canvas.sortingOrder = Mathf.Min(max + 1, FixedOrderFloor - 1);
     }
 
     // 3D 안에 있는 WorldSpace에서 UI 생성 
@@ -76,8 +92,10 @@ public class UIManager
 
         GameObject go = Managers.Resource.Instantiate($"UI/SubItem/{name}");
 
+        // UI는 worldPositionStays=false가 기본이다. true로 붙이면 월드 위치를 유지하려고 풀에서 재사용된 슬롯의
+        // 크기/스케일이 바뀌어(특히 해상도·캔버스 스케일이 달라진 레이드 이후) 상점/퀘스트 레이아웃이 틀어진다.
         if (parent.IsNull() == false)
-            go.transform.SetParent(parent, (isGuide || isTip) ? false : true);
+            go.transform.SetParent(parent, false);
 
         if (isGuide && go.transform is RectTransform rect)
         {
@@ -114,6 +132,7 @@ public class UIManager
                 scaler.referenceResolution = new Vector2(3840f, 2160f);
                 scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
                 scaler.matchWidthOrHeight = 0.5f;
+                _tooltipRoot.AddComponent<UI_CanvasFit>();
             }
 
             return _tooltipRoot.transform;
@@ -142,6 +161,7 @@ public class UIManager
                 scaler.referenceResolution = new Vector2(3840f, 2160f);
                 scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
                 scaler.matchWidthOrHeight = 0.5f;
+                _guideRoot.AddComponent<UI_CanvasFit>();
             }
 
             return _guideRoot.transform;
@@ -179,7 +199,11 @@ public class UIManager
         T popup = ComponentUtil.GetOrAddComponent<T>(go);
         _popupList.Add(popup);
 
-        go.transform.SetParent(Root.transform);
+        go.transform.SetParent(Root.transform, false);
+
+        // 풀에서 재사용된 팝업은 Init()(=SetCanvas)이 다시 돌지 않아 예전 sortingOrder를 그대로 가진다.
+        // 그러면 새로 연 팝업이 먼저 열려 있던 팝업 뒤로 가려지므로, 열 때마다 order를 다시 계산한다.
+        SetCanvas(go, true);
 
         return popup;
     }
@@ -190,13 +214,15 @@ public class UIManager
         // 이미 켜져있으면 진행 X
         if (popup.gameObject.activeSelf == true) return;
 
-        _popupList.Add(popup);
+        if (_popupList.Contains(popup) == false)
+            _popupList.Add(popup);
+
         Managers.Pool.Pop(popup.gameObject);
-        SetOrder(popup.GetComponent<Canvas>());
+
+        popup.transform.SetParent(Root.transform, false);
+        SetCanvas(popup.gameObject, true);   // 재오픈이므로 order를 맨 위로 다시 계산 (CanvasFit도 보장)
 
         Managers.Game.isPopups[popup.popupType] = true;
-
-        popup.transform.SetParent(Root.transform);
     }
 
     // 리스트에 popup이 있나 확인 후 삭제
@@ -211,7 +237,6 @@ public class UIManager
             return;
         }
 
-        _order--;
 
         Managers.Game.isPopups[popup.popupType] = false;
         _popupList.Remove(popup);
@@ -240,6 +265,9 @@ public class UIManager
     // 스태시의 기본 화면(인벤토리)은 닫지 않는다. 닫을 창이 없으면 false.
     public bool CloseTopPopupUI()
     {
+        // 컨테이너 창(조끼/배낭/파우치)은 팝업 목록에 없고 팝업보다 위에 그려지므로 먼저 닫는다.
+        if (UI_ContainerWindow.CloseTop()) return true;
+
         UI_Popup top = GetTopVisiblePopup(skipBaseScreen: true);
         if (top == null) return false;
 
@@ -299,7 +327,6 @@ public class UIManager
         {
             Managers.Resource.Destroy(popup.gameObject);
         }
-        _order--;
     }
 
     // List 전체 Close

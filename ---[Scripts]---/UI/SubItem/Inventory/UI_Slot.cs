@@ -29,6 +29,12 @@ public abstract class UI_Slot : UI_Base
     {
         BindImage(typeof(Images));
         icon = GetImage((int)Images.ItemImage);
+
+        // Raycast Target이 꺼진 슬롯은 드롭/클릭 레이가 슬롯에 닿지 않는다. (alpha 0이어도 레이는 받음)
+        icon.raycastTarget = true;
+        icon.preserveAspect = true;   // 넓은 장비(리그/가방/무기)가 슬롯에서 찌그러지지 않게
+        Transform bgTf = transform.Find("Background");
+        if (bgTf != null && bgTf.TryGetComponent(out Image bgImg)) bgImg.raycastTarget = true;
     }
 
     public virtual void RefreshUI() { }

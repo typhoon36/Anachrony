@@ -73,6 +73,8 @@ namespace Scripts.Controller.Player
         [Header("Stamina/Weight")]
         [SerializeField, Min(0f)] float _staminaDrainPerSec = 15f;
         [SerializeField, Min(0f)] float _staminaRegenPerSec = 10f;
+        [Tooltip("스태미나가 0이 되면 탈진 상태가 되어, 이 값 이상 회복될 때까지 달리기·점프를 할 수 없습니다(걷기만 가능).")]
+        [SerializeField, Min(1)] int _exhaustRecoverStamina = 20;
         [SerializeField, Min(0f)] float _overweightThreshold = 1.0f;
 
         [Header("Skill Growth")]
@@ -126,8 +128,14 @@ namespace Scripts.Controller.Player
             }
         }
 
+        // 탈진: 스태미나가 0이 되면 true, _exhaustRecoverStamina 이상 회복되면 false.
+        // (이게 없으면 0 -> 1만 회복돼도 'Stamina > 0'이 되어 곧바로 다시 달려 버린다)
+        bool _isExhausted;
+        public bool IsExhausted => _isExhausted;
+
         public bool IsSprinting => _wantsToSprint && _controller.isGrounded && !_isCrouching
             && _proceduralAnimation.moveInput.y > 0f && Managers.Game.Stamina > 0
+            && !_isExhausted
             && !IsOverweight && CanSprintWithLegs;
 
 
@@ -156,6 +164,7 @@ namespace Scripts.Controller.Player
         {
             if (!_controller.isGrounded || _isCrouching) return false;
             if (IsOverweight || !CanSprintWithLegs) return false;
+            if (_isExhausted) return false;
             if (Managers.Game.Stamina < _jumpStaminaCost) return false;
 
             Managers.Game.Stamina -= _jumpStaminaCost;
@@ -210,6 +219,7 @@ namespace Scripts.Controller.Player
             UpdateCrouch();
             _proceduralAnimation.moveInput = moveInput;
 
+            UpdateExhaustion();   // 달리기 가능 여부(IsSprinting)를 쓰는 GetDesiredGait보다 먼저 갱신
             float desiredGait = GetDesiredGait(moveInput);
 
             UpdateStamina(desiredGait);
@@ -235,6 +245,24 @@ namespace Scripts.Controller.Player
 
             _staminaRemainder -= whole;
             Managers.Game.Stamina += whole;
+        }
+
+        // 스태미나 0 -> 탈진 시작. 임계값 이상으로 회복되면 해제.
+        // 임계값은 최대 스태미나를 넘지 않게 제한한다(최대치가 작은 경우에도 해제되도록).
+        void UpdateExhaustion()
+        {
+            int stamina = Managers.Game.Stamina;
+
+            if (_isExhausted == false)
+            {
+                if (stamina <= 0) _isExhausted = true;
+                return;
+            }
+
+            int maxStamina = Managers.Game.Stats != null ? Managers.Game.Stats.MaxStamina : _exhaustRecoverStamina;
+            int recoverAt = Mathf.Min(_exhaustRecoverStamina, Mathf.Max(1, maxStamina));
+
+            if (stamina >= recoverAt) _isExhausted = false;
         }
 
         void UpdateStamina(float desiredGait)

@@ -7,6 +7,7 @@ using UnityEngine;
 public partial class UI_ShopPopup
 {
     #region === Stash Grid ===
+    bool _shopStashActive;   // 스태시 그리드를 휴대 그리드로 등록해 둔 동안(= 상점 세션 중) true
     /// <summary>
     /// 상점 세션에서 플레이어 스태시 그리드를 휴대 그리드로 등록하고 저장된 아이템을 복원한다.
     /// </summary>
@@ -23,6 +24,8 @@ public partial class UI_ShopPopup
         if (!UI_GridContainer.PlayerCarriedContainers.Contains(stashContainer))
             UI_GridContainer.PlayerCarriedContainers.Add(stashContainer);
 
+        _shopStashActive = true;   // 이제부터 Ctrl+클릭은 UI_InvenPopup 대신 이 상점이 처리한다(TryHandleQuickMove)
+
         stashContainer.ClearAll();
         foreach (var item in Managers.Game.InvenItem.Values)
         {
@@ -36,6 +39,8 @@ public partial class UI_ShopPopup
     /// </summary>
     void UnregisterShopStashGrid()
     {
+        _shopStashActive = false;
+
         UI_GridContainer stashContainer = GetStashContainer();
         if (stashContainer != null && UI_GridContainer.PlayerCarriedContainers.Contains(stashContainer))
         {

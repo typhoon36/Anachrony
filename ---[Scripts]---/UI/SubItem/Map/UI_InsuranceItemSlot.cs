@@ -55,10 +55,10 @@ namespace Scripts.UI.SubItem
                 GetText((int)Texts.ItemNameText).text = Loc.Get(item.itemName);
 
             if (GetText((int)Texts.CostText) != null)
-                GetText((int)Texts.CostText).text = alreadyInsured ? "가입됨" : $"{cost:N0}";
+                GetText((int)Texts.CostText).text = alreadyInsured ? Loc.Get("가입됨") : $"{cost:N0}";
 
             if (GetText((int)Texts.TraderNameText) != null)
-                GetText((int)Texts.TraderNameText).text = traderName ?? "";
+                GetText((int)Texts.TraderNameText).text = string.IsNullOrEmpty(traderName) ? "" : Loc.Get(traderName);
 
             Toggle toggle = GetObject((int)Gameobjects.SelectToggle)?.GetComponent<Toggle>();
             if (toggle != null)

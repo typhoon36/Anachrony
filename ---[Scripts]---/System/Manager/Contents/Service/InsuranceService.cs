@@ -94,6 +94,13 @@ public class InsuranceService
         ItemData clone = item.ItemClone(); // 원본이 파기되므로 복사본 저장
         if (clone == null) return;
 
+        // 무기: 보험 가입한 탄창만 함께 돌아온다. 미가입 탄창은 제거, 반환되는 탄창은 보험 상태 해제.
+        if (clone is WeaponItemData cw)
+        {
+            cw.SetAttachedMag(ResolveReturnedMag(cw.AttachedMag));
+            cw.SetTubeMag(ResolveReturnedMag(cw.TubeMag));
+        }
+
         InsuranceEntry entry = new InsuranceEntry
         {
             item = clone,
@@ -107,6 +114,14 @@ public class InsuranceService
         // 원본의 보험 상태 초기화 (다시 가입해야 함)
         item.isInsured = false;
         item.insuredTraderId = -1;
+    }
+
+    static MagazineItemData ResolveReturnedMag(MagazineItemData mag)
+    {
+        if (mag == null || !mag.isInsured) return null;
+        mag.isInsured = false;
+        mag.insuredTraderId = -1;
+        return mag;
     }
 
     /// <summary>

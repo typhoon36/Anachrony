@@ -41,7 +41,7 @@ public static class InventoryGridTransfer
             bool stored = storeLoot != null ? storeLoot(item) : (stashGrid != null && stashGrid.TryAdd(item));
             if (stored)
             {
-                Managers.Game.Stats.OnItemLooted(item);
+                UI_GridItem.NotifyLooted(item);
                 RemoveFromContainer(lootGrid, item);
                 saveInventory();
                 return QuickMoveResult.Handled;
@@ -147,6 +147,18 @@ public static class InventoryGridTransfer
         if (grid == null) return;
 
         EvacuateGridItems(grid, destinations);
+        ResizeEquipmentGrid(grid, equipment, defaultCols, defaultRows);
+    }
+
+    // 내용물 이동은 호출자가 이미 끝낸 상태에서 그리드 크기/활성만 맞춘다.
+    static void ResizeEquipmentGrid(UI_GridContainer grid, ArmorItemData equipment, int defaultCols, int defaultRows)
+    {
+        if (grid == null) return;
+
+        // 내용물은 이미 장비(Contents)로 옮겨졌다. 화면 뷰만 이벤트 없이 지워서
+        // 전역 제거 이벤트(퀘스트/무게/루팅 목록)로 데이터가 사라지지 않게 한다.
+        grid.ClearAllSilently();
+        Managers.Game.Inventory?.MarkWeightDirty();
 
         if (equipment == null)
         {
@@ -159,6 +171,55 @@ public static class InventoryGridTransfer
 
         int cols = equipment.containerCols > 0 ? equipment.containerCols : defaultCols;
         int rows = equipment.containerRows > 0 ? equipment.containerRows : defaultRows;
+        grid.SetBlocks(equipment.ParseLayout());   // 레이아웃이 없으면 null -> 균일 격자
         grid.Resize(cols, rows);
+    }
+
+
+    /// <summary>
+    /// 장비 교체 시 이전 장비의 내용물을 그 장비(previous.contents)에 돌려주고,
+    /// 새 장비의 내용물을 그리드에 펼친다. 방어구처럼 담을 수 없는 아이템은 destinations로 대피시킨다.
+    /// </summary>
+    public static void ConfigureEquipmentGrid(UI_GridContainer grid, ArmorItemData equipment,
+        int defaultCols, int defaultRows, ArmorItemData previous, params UI_GridContainer[] destinations)
+    {
+        if (grid == null) return;
+
+        if (previous != null)
+        {
+            previous.Contents.Clear();
+            List<ItemData> leftovers = new List<ItemData>();
+            foreach (UI_GridItem gi in grid.GetPlacedItems())
+            {
+                if (gi?.Item == null) continue;
+                if (grid._placed.TryGetValue(gi, out Vector2Int cell))
+                {
+                    gi.Item.gridPlaced = true;
+                    gi.Item.gridCol = cell.x;
+                    gi.Item.gridRow = cell.y;
+                    gi.Item.gridRotated = gi.IsRotated;
+                }
+                if (!previous.Contents.Add(gi.Item)) leftovers.Add(gi.Item);
+            }
+
+            foreach (ItemData item in leftovers)
+            {
+                foreach (UI_GridContainer d in destinations)
+                    if (d != null && d != grid && d.TryAdd(item)) break;
+            }
+        }
+        else
+        {
+            EvacuateGridItems(grid, destinations);
+        }
+
+        ResizeEquipmentGrid(grid, equipment, defaultCols, defaultRows);   // 위에서 이미 비웠으므로 대피(Evacuate) 없이 크기만 맞춘다
+
+        if (equipment == null || equipment.Contents.Count == 0) return;
+
+        List<ItemData> stored = equipment.Contents.ToList();
+        foreach (ItemData item in stored) item.RestoreAssets();
+        InventoryGridPersistence.PlaceAll(grid, stored);
+        equipment.Contents.Clear();   // 장착 중엔 그리드가 단일 저장소 (중복 방지)
     }
 }

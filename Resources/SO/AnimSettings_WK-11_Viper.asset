@@ -87,7 +87,7 @@ MonoBehaviour:
   fireRate: 450
   supportsFullAuto: 0
   burstRounds: 0
-  ammoCapacity: 7
+  ammoCapacity: 18
   range: 100
   hitMask:
     serializedVersion: 2

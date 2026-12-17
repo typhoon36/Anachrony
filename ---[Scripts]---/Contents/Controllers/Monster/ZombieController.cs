@@ -88,6 +88,9 @@ namespace Scripts.Contents.Controllers.Monster
             Vector3 flat = to; flat.y = 0f;
             if (flat.sqrMagnitude > 0.001f && Vector3.Angle(transform.forward, flat) > _meleeHitAngleDeg) return;
 
+            // 휘두르는 도중에 벽 뒤로 들어갔을 수도 있으므로 타격 순간에 벽(Block)을 한 번 더 확인한다.
+            if (Physics.Linecast(origin, target.position + Vector3.up * _aimHeight, 1 << (int)Define.Layer.Block, QueryTriggerInteraction.Ignore)) return;
+
             Vector3 dir = to / dist;
             int n = Physics.RaycastNonAlloc(origin, dir, s_hits, reach, _hitMask, QueryTriggerInteraction.Ignore);
 

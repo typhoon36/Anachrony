@@ -11,6 +11,7 @@ public class TraderService
     public TraderService(GameData gameData)
     {
         _gameData = gameData;
+        ImportRestockState(_gameData.TraderRestockData);   // 세이브에 저장된 새로고침 일정/재고 복원 (없으면 빈 상태)
     }
 
     /// <summary> 상인별 우호도(로열티) </summary>
@@ -213,45 +214,128 @@ public class TraderService
     }
 
     // ── 상인별 재고 새로고침 타이머 ───────────────────────────────────────
-    // 세이브 대상 아님 - 세션(플레이) 동안만 유지.
-    readonly Dictionary<int, float> _traderRestockRemaining = new Dictionary<int, float>();
-    const float TRADER_RESTOCK_INTERVAL_SEC = 3600f;
+    // [수정 전] 모든 상인이 3600초 고정 + 남은 초를 세션 메모리에만 들고 있어서
+    //          (1) 상인끼리 같은 시각에 갱신되고 (2) 게임을 끄면 타이머가 처음부터 다시 시작했다.
+    // [수정 후] 상인마다 간격(TraderData.restockIntervalMinutes)과 "다음 갱신 UTC 시각"을 가진다.
+    //          남은 시간 = 다음 갱신 시각 - 지금 이므로, 게임을 꺼 둔 시간도 그대로 흐른다. (GameData에 저장)
+
+    // restockIntervalMinutes가 0인 상인에게 쓰는 기본 간격(분). 상인 Id 1,2,3... 순서로 적용되어 서로 다르다.
+    static readonly float[] DEFAULT_RESTOCK_MINUTES = { 60f, 45f, 90f, 120f, 180f };
+    const float MIN_RESTOCK_SEC = 60f;                 // 설정 실수(0.001분 등)로 매 프레임 갱신되는 것을 막는 하한
+    const float RESTOCK_CHECK_INTERVAL_SEC = 1f;       // 갱신 시각 도래 검사 주기(초). 매 프레임 검사할 필요 없음
+
+    // traderId -> 다음 갱신 시각(UTC Ticks)
+    readonly Dictionary<int, long> _nextRestockUtcTicks = new Dictionary<int, long>();
+    bool _schedulesSynced;                                    // 데이터 로드 후 모든 상인의 일정을 한 번 잡았는지
+    float _restockCheckAccum = RESTOCK_CHECK_INTERVAL_SEC;    // 첫 Tick에서 바로 검사(불러오기 직후 지난 갱신 반영)
+
+    static long NowTicks() => System.DateTime.UtcNow.Ticks;
+    static long SecToTicks(float sec) => (long)(sec * System.TimeSpan.TicksPerSecond);
+    static float TicksToSec(long ticks) => (float)((double)ticks / System.TimeSpan.TicksPerSecond);
+
+    /// <summary> 상인의 재고 새로고침 간격(초). 상인 에셋 값이 0이면 상인 Id 기준 기본 표를 쓴다. </summary>
+    public float GetRestockIntervalSec(int traderId)
+    {
+        TraderData trader = Managers.Data != null ? Managers.Data.GetTrader(traderId) : null;
+
+        float minutes = trader != null ? trader.restockIntervalMinutes : 0f;
+        if (minutes <= 0f)
+        {
+            int index = Mathf.Abs(traderId - 1) % DEFAULT_RESTOCK_MINUTES.Length;
+            minutes = DEFAULT_RESTOCK_MINUTES[index];
+        }
+
+        return Mathf.Max(MIN_RESTOCK_SEC, minutes * 60f);
+    }
+
+    // 일정이 없으면 새로 잡는다. 처음 잡을 때는 간격의 35~100% 지점에서 시작해 상인끼리 시작 위상도 어긋나게 한다.
+    long EnsureRestockSchedule(int traderId)
+    {
+        if (_nextRestockUtcTicks.TryGetValue(traderId, out long next)) return next;
+
+        float firstDelaySec = GetRestockIntervalSec(traderId) * UnityEngine.Random.Range(0.35f, 1f);
+        next = NowTicks() + SecToTicks(firstDelaySec);
+        _nextRestockUtcTicks[traderId] = next;
+        return next;
+    }
 
     /// <summary> 상인별 재고 새로고침까지 남은 시간(초) </summary>
     public float GetTraderRestockRemaining(int traderId)
     {
-        if (!_traderRestockRemaining.TryGetValue(traderId, out float remain))
+        long next = EnsureRestockSchedule(traderId);
+        float remain = TicksToSec(next - NowTicks());
+
+        // 기기 시계를 과거로 돌려 타이머를 늘리는 것을 막는다. (남은 시간은 한 주기를 넘을 수 없다)
+        float interval = GetRestockIntervalSec(traderId);
+        if (remain > interval)
         {
-            remain = TRADER_RESTOCK_INTERVAL_SEC;
-            _traderRestockRemaining[traderId] = remain;
+            _nextRestockUtcTicks[traderId] = NowTicks() + SecToTicks(interval);
+            remain = interval;
         }
-        return remain;
+
+        return Mathf.Max(0f, remain);
     }
 
     /// <summary> "상점 새로고침" 버튼 클릭 시 호출 - 해당 상인의 카운트다운을 리셋 </summary>
     public void ResetTraderRestock(int traderId)
     {
-        _traderRestockRemaining[traderId] = TRADER_RESTOCK_INTERVAL_SEC;
+        _nextRestockUtcTicks[traderId] = NowTicks() + SecToTicks(GetRestockIntervalSec(traderId));
         RefillTraderStock(traderId);
     }
 
+    /// <summary> GameManager.Update에서 매 프레임 호출된다. 시간 계산은 실시간(UTC)이라 deltaTime은 쓰지 않는다. </summary>
     public void Tick(float deltaTime)
     {
-        if (_traderRestockRemaining.Count == 0) return;
+        _restockCheckAccum += Time.unscaledDeltaTime;
+        if (_restockCheckAccum < RESTOCK_CHECK_INTERVAL_SEC) return;
+        _restockCheckAccum = 0f;
 
-        List<int> keys = new List<int>(_traderRestockRemaining.Keys);
-        foreach (int traderId in keys)
+        // 상인 에셋은 Resources에서 바로 읽으므로 시트 로드 완료를 기다릴 필요가 없다. (Managers.Data 자체가 아직 없을 때만 대기)
+        if (Managers.Data == null) return;
+
+        SyncSchedulesWithData();
+        ProcessDueRestocks();
+    }
+
+    // 아직 한 번도 열어 보지 않은 상인도 시간이 흐르도록, 로드된 모든 상인의 일정을 한 번 잡아 둔다.
+    void SyncSchedulesWithData()
+    {
+        if (_schedulesSynced) return;
+
+        foreach (TraderData trader in Managers.Data.Traders)
         {
-            float remain = _traderRestockRemaining[traderId] - deltaTime;
-            if (remain > 0f)
-            {
-                _traderRestockRemaining[traderId] = remain;
-            }
-            else
-            {
-                _traderRestockRemaining[traderId] = TRADER_RESTOCK_INTERVAL_SEC;
-                RefillTraderStock(traderId); // 자연 갱신 시점에도 재고 리필
-            }
+            if (trader != null) EnsureRestockSchedule(trader.traderId);
+        }
+
+        _schedulesSynced = true;
+    }
+
+    // 갱신 시각이 지난 상인의 재고를 새로고침한다.
+    // 게임을 꺼 둔 동안 여러 주기가 지났더라도 재고는 한 번만 새로 채우고,
+    // 다음 갱신 시각은 원래 주기(위상)를 유지한 채 "지금 이후"로 맞춘다.
+    void ProcessDueRestocks()
+    {
+        if (_nextRestockUtcTicks.Count == 0) return;
+
+        long now = NowTicks();
+        List<int> dueTraders = null;
+        foreach (KeyValuePair<int, long> pair in _nextRestockUtcTicks)
+        {
+            if (pair.Value > now) continue;
+
+            if (dueTraders == null) dueTraders = new List<int>();
+            dueTraders.Add(pair.Key);
+        }
+
+        if (dueTraders == null) return;
+
+        foreach (int traderId in dueTraders)
+        {
+            long intervalTicks = SecToTicks(GetRestockIntervalSec(traderId));
+            long missedCycles = (now - _nextRestockUtcTicks[traderId]) / intervalTicks + 1;
+            _nextRestockUtcTicks[traderId] += missedCycles * intervalTicks;
+
+            RefillTraderStock(traderId);
         }
     }
 
@@ -342,7 +426,8 @@ public class TraderService
     public const int FENCE_AMMO_MIN = 30;                    // 탄약 진열 수량 최소
     public const int FENCE_AMMO_MAX = 90;                    // 탄약 진열 수량 최대
 
-    /// <summary> Fence가 이번 갱신 주기에 진열한 상품 1종. </summary>
+    /// <summary> Fence가 이번 갱신 주기에 진열한 상품 1종. (세이브 대상이라 Serializable) </summary>
+    [System.Serializable]
     public class FenceOffer
     {
         public int itemId;
@@ -550,4 +635,65 @@ public class TraderService
         perItem[itemId] = current + count;
     }
     #endregion  
+    #region === 새로고침 상태 저장/복원 ==================================================
+    /// <summary>
+    /// 저장 직전에 호출된다. 상인별 다음 갱신 시각 + 남은 재고 + Fence 진열 + 누적 구매 횟수를 세이브용 목록으로 바꾼다.
+    /// (재고/진열도 같이 저장해야 "타이머는 남았는데 재고만 다시 채워지는" 불일치가 없다)
+    /// </summary>
+    public List<TraderRestockSave> ExportRestockState()
+    {
+        HashSet<int> traderIds = new HashSet<int>(_nextRestockUtcTicks.Keys);
+        foreach (int id in _traderItemStock.Keys) traderIds.Add(id);
+        foreach (int id in _fenceOffers.Keys) traderIds.Add(id);
+        foreach (int id in _traderItemPurchasedTotal.Keys) traderIds.Add(id);
+
+        List<TraderRestockSave> result = new List<TraderRestockSave>();
+        foreach (int traderId in traderIds)
+        {
+            TraderRestockSave save = new TraderRestockSave { traderId = traderId };
+
+            if (_nextRestockUtcTicks.TryGetValue(traderId, out long next))
+                save.nextRestockUtcTicks = next;
+
+            if (_traderItemStock.TryGetValue(traderId, out Dictionary<int, int> stock))
+                save.stocks = GameManager.ToDictionary<int, int>(stock);
+
+            if (_traderItemPurchasedTotal.TryGetValue(traderId, out Dictionary<int, int> purchased))
+                save.purchases = GameManager.ToDictionary<int, int>(purchased);
+
+            if (_fenceOffers.TryGetValue(traderId, out List<FenceOffer> offers))
+                save.fenceOffers = new List<FenceOffer>(offers);
+
+            result.Add(save);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 생성자에서 호출된다. 저장된 상태를 되돌린다. 지난 갱신을 반영하는 일(재고 새로고침)은
+    /// 상인 데이터(간격)가 로드된 뒤 첫 Tick의 ProcessDueRestocks가 처리한다.
+    /// </summary>
+    void ImportRestockState(List<TraderRestockSave> saved)
+    {
+        if (saved == null) return;
+
+        foreach (TraderRestockSave save in saved)
+        {
+            if (save == null) continue;
+
+            if (save.nextRestockUtcTicks > 0)
+                _nextRestockUtcTicks[save.traderId] = save.nextRestockUtcTicks;
+
+            if (save.stocks != null && save.stocks.Count > 0)
+                _traderItemStock[save.traderId] = GameManager.FromDictionary<int, int>(save.stocks);
+
+            if (save.purchases != null && save.purchases.Count > 0)
+                _traderItemPurchasedTotal[save.traderId] = GameManager.FromDictionary<int, int>(save.purchases);
+
+            if (save.fenceOffers != null && save.fenceOffers.Count > 0)
+                _fenceOffers[save.traderId] = new List<FenceOffer>(save.fenceOffers);
+        }
+    }
+    #endregion
 }

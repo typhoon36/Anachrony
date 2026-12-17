@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 /*
@@ -50,9 +49,11 @@ public class UI_InvenPopup : UI_Popup
     [Header("Stash Toolbar")]
     [SerializeField] UI_StashGridToolbar _stashToolbar;
 
-    // 현재 루팅 중인 대상(시체 스크롤 그리드 or 상자 고정 그리드)을 가리키는 런타임 참조.
-    // 인스펙터에 직접 바인딩하지 않고 OpenLoot() 호출 시점에 isCorpse에 따라 결정된다.
-    UI_GridContainer _lootGrid;
+    // 루팅 중인 컨테이너 패널들(상자/시체의 서브 컨테이너 1개당 UI_LootContainerPanel 1개).
+    // LootPanel 안의 런타임 스크롤뷰(Content) 밑에 생성된다.
+    RectTransform _lootContentRoot;
+    readonly List<UI_LootContainerPanel> _lootPanels = new List<UI_LootContainerPanel>();
+
 
     // 인게임/스태시 공용 탭바(정보/장비/건강/스킬/임무).
     // 스태시 씬에서는 UI_StashScene 자체 탭바와 중복되므로
@@ -74,13 +75,14 @@ public class UI_InvenPopup : UI_Popup
 
         popupType = Define.Popup.Inventory;
 
-        _lootPanel?.SetActive(false);
+        SetLootVisible(false);
         // 스태시 스크롤뷰: 스태시 씬(장비 탭)에서는 상시 노출, 그 외(레이드 중)엔 루팅 시에만 같이 노출
         ApplySceneState();
 
         // 아이템 호버/우클릭 이벤트 구독
         GearPopupEvents.OnItemHover = OnItemHover;
         GearPopupEvents.OnItemRightClick = OnItemRightClick;
+        GearPopupEvents.OnItemQuickMove = OnItemQuickMove;
 
         _inventoryPersistence
             = new InventoryGridPersistence(_playerStashGrid, _pouchGrid, _rigGrid, _pocketGrid, _backpackGrid);
@@ -139,10 +141,7 @@ public class UI_InvenPopup : UI_Popup
     /// <summary>
     /// 현재 그리드 내용을 Managers.Game 데이터에 저장한다. (상점 등 다른 UI가 데이터를 읽기 전에 호출)
     /// </summary>
-    public void SaveAllToData()
-    {
-        _inventoryPersistence?.SaveAll();
-    }
+    public void SaveAllToData() => _inventoryPersistence?.SaveAll();
 
     /// <summary>
     /// 상점 등 다른 UI에서 스태시에 들어온 아이템을 이 팝업의 스태시 그리드에도 즉시 반영한다.
@@ -184,8 +183,12 @@ public class UI_InvenPopup : UI_Popup
 
         GearPopupEvents.OnItemHover = null;
         GearPopupEvents.OnItemRightClick = null;
+        GearPopupEvents.OnItemQuickMove = null;
+        UI_ContainerWindow.CloseAll();
     }
 
+    /// <summary>컨테이너 창 등 외부에서 즉시 저장이 필요할 때 사용한다.</summary>
+    public void SaveInventory() => _inventoryPersistence?.SaveAll();
     bool _openingLoot;   // OpenLoot() 중에는 TogglePopup()이 방금 켠 루팅 패널을 끄지 않게 한다.
     void TogglePopup()
     {
@@ -201,7 +204,7 @@ public class UI_InvenPopup : UI_Popup
             {
                 if (!_openingLoot)
                 {
-                    _lootPanel?.SetActive(false);
+                    SetLootVisible(false);
                     SetStashScrollViewActive(false);
                 }
 
@@ -212,8 +215,10 @@ public class UI_InvenPopup : UI_Popup
         }
         else
         {
+            SetLootVisible(false);   // 루팅 패널 내용 저장 후 정리 (LootTargetText 포함)
             Managers.UI.ClosePopupUI(this);
             UI_ItemTooltip.Hide();
+            UI_ContainerWindow.CloseAll();
 
             // 루팅이 끝났는데 IsInteract가 true로 남으면 이후 우클릭이 계속 "상호작용 이동"으로 처리된다.
             bool isStash = Managers.Scene.CurrentScene != null && Managers.Scene.CurrentScene.SceneType == Define.Scene.Stash;
@@ -249,16 +254,19 @@ public class UI_InvenPopup : UI_Popup
         // 정보/스킬/임무 패널이 떠 있으면 루팅 화면을 가리므로 먼저 장비 탭으로 되돌린다.
         OpenCharacterTab(UI_CharacterTabBar.Buttons.EquipTab);
 
-        if (_lootPanel != null) _lootPanel.SetActive(!isCorpse);
+        SetLootVisible(!isCorpse);
 
         if (_lootTargetName.IsNull() == false)
         {
+            // 컨테이너가 1개면 UI_LootContainerPanel의 TitleText가 이름을 보여주므로 바깥 이름표는 숨긴다.
+            bool multi = !isCorpse && containers != null && containers.Count > 1;
             _lootTargetName.text = targetName;
+            _lootTargetName.gameObject.SetActive(multi);
         }
 
         if (!isCorpse)
         {
-            PopulateContainerLootGrid(containers);
+            PopulateLootPanels(containers);
         }
 
         if (!Managers.Game.isPopups[Define.Popup.Inventory])
@@ -268,6 +276,17 @@ public class UI_InvenPopup : UI_Popup
             finally { _openingLoot = false; }
         }
     }
+
+    /// <summary>
+    /// 장착 중인 조끼/배낭/파우치의 실제 수납 그리드. (장비 슬롯에 아이템을 드롭해 넣을 때 사용)
+    /// </summary>
+    public UI_GridContainer GetEquipmentGrid(Define.ArmorType type) => type switch
+    {
+        Define.ArmorType.Vest => _rigGrid,
+        Define.ArmorType.Backpack => _backpackGrid,
+        Define.ArmorType.SecureContainer => _pouchGrid,
+        _ => null,
+    };
 
     /// <summary>
     /// 재장전 때 탄약/탄창을 찾을 수 있는 휴대 그리드 (주머니, 조끼(리그), 배낭, 시큐어 컨테이너).
@@ -287,52 +306,169 @@ public class UI_InvenPopup : UI_Popup
     }
 
     /// <summary>
-    /// 상자 컨테이너를 루팅 그리드에 배치하고 검색 완료 이벤트를 연결한다.
+    /// LootPanel(스크롤) 안에 컨테이너마다 UI_LootContainerPanel을 하나씩 생성한다.
+    /// 각 패널은 수색 전에는 덮개가 씌워져 있고, 수색이 끝나면 내부 그리드가 열린다.
     /// </summary>
-    void PopulateContainerLootGrid(List<LootContainer> containers)
+    void PopulateLootPanels(List<LootContainer> containers)
     {
-        _lootGrid = _lootGridPanel;
-        if (_lootGrid == null) return;
+        ReleaseLootPanels();
 
+        // 예전 단일 LootGrid(자리표시자 방식)는 더 이상 쓰지 않는다.
+        if (_lootGridPanel != null) _lootGridPanel.gameObject.SetActive(false);
 
-        _lootGrid.ClearAll();   // 아이템만 제거, 셀/앵커는 유지
-
+        RectTransform root = EnsureLootContentRoot();
+        if (root == null || containers == null) return;
         foreach (LootContainer container in containers)
         {
-            if (container.IsNull() == true || container.Items == null || container.Items.Count == 0) continue;
+            if (container.IsNull() == true || container.Items == null) continue;
 
-            var placeholder = new ContainerLootItem(container);
-            if (!_lootGrid.TryAdd(placeholder)) continue;
+            UI_LootContainerPanel panel = Managers.UI.MakeSubItem<UI_LootContainerPanel>(root);
+            if (panel == null) continue;
 
-            UI_GridItem gridItem = _lootGrid.FindGridItem(placeholder);
-            if (gridItem == null) continue;
+            panel.transform.localScale = Vector3.one;
+            panel.transform.localPosition = Vector3.zero;
 
-            float actualDuration = container.SearchDuration / Managers.Game.Stats.SearchSpeedMultiplier;
-            gridItem.SetUnsearched(actualDuration, container.Name);
-            gridItem.OnSearchCompleted = OnContainerSearched;
+            // 프리팹 루트의 ContentSizeFitter는 부모 VerticalLayoutGroup(Content)과 높이를 두고 충돌하므로 끈다.
+            ContentSizeFitter selfFitter = panel.GetComponent<ContentSizeFitter>();
+            if (selfFitter != null) selfFitter.enabled = false;
+
+            panel.Setup(container, OnLootPanelSearched);
+            _lootPanels.Add(panel);
+        }
+
+        LayoutRebuilder.ForceRebuildLayoutImmediate(root);
+        FitLootPanelHeight(root);
+    }
+
+    // 프리팹의 LootPanel은 높이가 400으로 고정이라 큰 컨테이너(시체/상자)가 일부만 보이고 스크롤해야 했다.
+    // 내용 높이(수색 전 덮개 포함)에 맞춰 늘리되, 아래쪽 퀵슬롯을 가리지 않는 최대 높이까지만 키운다.
+    const float LootPanelMinHeight = 400f;
+    const float LootPanelBottomMargin = 160f;   // 화면 아래 퀵슬롯/하단바 영역
+
+    void FitLootPanelHeight(RectTransform contentRoot)
+    {
+        if (_lootPanel == null || contentRoot == null) return;
+
+        RectTransform panelRt = _lootPanel.transform as RectTransform;
+        RectTransform popupRt = transform as RectTransform;
+        if (panelRt == null || popupRt == null) return;
+
+        float wanted = LayoutUtility.GetPreferredHeight(contentRoot) + 10f;   // LootScroll 여백(위아래 5)
+
+        // 패널 상단이 팝업 위에서 내려온 거리: 상단 앵커(1,1)에 pivot(1,1)이면 -anchoredPosition.y
+        float top = Mathf.Abs(panelRt.anchoredPosition.y);
+        float maxHeight = Mathf.Max(LootPanelMinHeight, popupRt.rect.height - top - LootPanelBottomMargin);
+
+        float height = Mathf.Clamp(wanted, LootPanelMinHeight, maxHeight);
+        panelRt.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height);
+    }
+
+    // LootPanel 안에 세로 스크롤 영역(ScrollRect + Content)을 한 번만 만든다.
+    RectTransform EnsureLootContentRoot()
+    {
+        if (_lootContentRoot != null) return _lootContentRoot;
+        if (_lootPanel == null) return null;
+
+        var scrollGo = new GameObject("LootScroll", typeof(RectTransform), typeof(RectMask2D), typeof(Image), typeof(ScrollRect));
+        scrollGo.transform.SetParent(_lootPanel.transform, false);
+        var scrollRt = (RectTransform)scrollGo.transform;
+        scrollRt.anchorMin = Vector2.zero;
+        scrollRt.anchorMax = Vector2.one;
+        scrollRt.offsetMin = new Vector2(5f, 5f);
+        scrollRt.offsetMax = new Vector2(-5f, -5f);
+        scrollGo.GetComponent<Image>().color = Color.clear;   // 빈 곳에서도 휠 스크롤이 먹도록 레이캐스트만 받는다
+
+        var contentGo = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+        contentGo.transform.SetParent(scrollGo.transform, false);
+        var contentRt = (RectTransform)contentGo.transform;
+        contentRt.anchorMin = new Vector2(0f, 1f);
+        contentRt.anchorMax = new Vector2(1f, 1f);
+        contentRt.pivot = new Vector2(0.5f, 1f);
+        contentRt.anchoredPosition = Vector2.zero;
+        contentRt.sizeDelta = Vector2.zero;
+
+        var vlg = contentGo.GetComponent<VerticalLayoutGroup>();
+        vlg.spacing = 8f;
+        vlg.childAlignment = TextAnchor.UpperLeft;
+        vlg.childControlWidth = true;
+        vlg.childControlHeight = true;
+        vlg.childForceExpandWidth = true;
+        vlg.childForceExpandHeight = false;
+
+        contentGo.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        var scroll = scrollGo.GetComponent<ScrollRect>();
+        scroll.content = contentRt;
+        scroll.viewport = scrollRt;
+        scroll.horizontal = false;
+        scroll.vertical = true;
+        scroll.movementType = ScrollRect.MovementType.Clamped;
+        scroll.scrollSensitivity = 40f;
+
+        _lootContentRoot = contentRt;
+        return _lootContentRoot;
+    }
+
+    // 루팅 패널 수색 완료: 경험치 지급 + 퀘스트 아이템은 전용 그리드로 이동
+    void OnLootPanelSearched(UI_LootContainerPanel panel)
+    {
+        if (panel == null || panel.Data == null) return;
+
+        Managers.Game.AddAttentionSkillExp(panel.Data.SearchDuration * 5f);
+
+        UI_GridContainer grid = panel.InternalGrid;
+        if (grid == null) return;
+
+        foreach (UI_GridItem gi in new List<UI_GridItem>(grid.GetPlacedItems()))
+        {
+            if (gi == null || gi.IsLocked || gi.Item == null) continue;
+
+            if (TryAddQuestItemToRaidGrid(gi.Item))
+                grid.RemoveItem(gi);
         }
     }
 
-    void OnContainerSearched(UI_GridItem placeholderGridItem)
+    // 모든 루팅 패널을 정리한다. (내용물은 LootContainer에 저장되어 다시 열면 그대로 보인다)
+    void ReleaseLootPanels()
     {
-        if (_lootGrid == null) return;
-        if (!(placeholderGridItem?.Item is ContainerLootItem placeholder)) return;
-
-        _lootGrid.RemoveItem(placeholderGridItem);
-
-        Managers.Game.AddAttentionSkillExp(placeholder.SourceContainer.SearchDuration * 5f);
-
-        foreach (ItemData item in placeholder.SourceContainer.Items)
+        foreach (UI_LootContainerPanel panel in _lootPanels)
         {
-            if (TryAddQuestItemToRaidGrid(item))
-                continue;
-
-            // 일반 아이템 또는 퀘스트 그리드 배치 실패 시 루팅 그리드에 추가
-            if (!_lootGrid.TryAdd(item))
+            if (panel != null)
             {
-                Debug.Log($"[GearPopup] 루팅 그리드 공간 부족으로 배치 실패: {item.itemName}");
+                panel.Release();
             }
         }
+        _lootPanels.Clear();
+    }
+
+    // LootPanel을 켜고 끈다. LootTargetText(LootPanel 밖)는 끌 때만 함께 끄고, 켜는 건 OpenLoot가 결정한다.
+    void SetLootVisible(bool visible)
+    {
+        if (!visible) ReleaseLootPanels();
+
+        if (_lootPanel != null) _lootPanel.SetActive(visible);
+        if (!visible && _lootTargetName != null) _lootTargetName.gameObject.SetActive(false);   // 켜는 건 OpenLoot가 결정
+    }
+
+    // 클릭한 그리드가 루팅 패널의 그리드면 그 그리드를, 아니면 null
+    UI_GridContainer FindLootGrid(UI_GridContainer source)
+    {
+        foreach (UI_LootContainerPanel panel in _lootPanels)
+        {
+            if (panel != null && panel.InternalGrid == source) return source;
+        }
+
+        return null;
+    }
+
+    // 스태시 -> 루팅 이동 시 넣을 대상: 수색이 끝난 첫 번째 루팅 그리드
+    UI_GridContainer GetFirstSearchedLootGrid()
+    {
+        foreach (UI_LootContainerPanel panel in _lootPanels)
+        {
+            if (panel != null && panel.IsSearched) return panel.InternalGrid;
+        }
+        return null;
     }
 
     /// <summary>
@@ -351,7 +487,7 @@ public class UI_InvenPopup : UI_Popup
 
     public void CloseLoot()
     {
-        _lootPanel?.SetActive(false);
+        SetLootVisible(false);
 
         bool isStashScene = Managers.Scene.CurrentScene != null && Managers.Scene.CurrentScene.SceneType == Define.Scene.Stash;
         if (!isStashScene) SetStashScrollViewActive(false);
@@ -371,10 +507,9 @@ public class UI_InvenPopup : UI_Popup
     {
         bool isStash = IsStashScene();
         ApplyBackground(isStash);
-        _lootPanel?.SetActive(false);
+        SetLootVisible(false);
         SetStashScrollViewActive(isStash);
     }
-
 
     /// <summary>
     /// 스태시 그리드에 아이템을 넣는다. (스캐브 탈출 전리품 이관용, 자리 없으면 false)
@@ -393,10 +528,18 @@ public class UI_InvenPopup : UI_Popup
     public void ReloadFromData()
     {
         foreach (UI_GridContainer g in new[] { _pouchGrid, _rigGrid, _pocketGrid, _backpackGrid })
+        {
             g?.ClearAll();
+        }
 
         if (_armorSlots != null)
-            foreach (UI_ArmorSlot s in _armorSlots) s?.ReloadFromData();
+        {
+            foreach (UI_ArmorSlot s in _armorSlots)
+            {
+                s?.ReloadFromData();
+            }
+        }
+
         _weaponPrimary?.ReloadFromData();
         _weaponSecondary?.ReloadFromData();
         _weaponPistol?.ReloadFromData();
@@ -419,26 +562,26 @@ public class UI_InvenPopup : UI_Popup
     #endregion
 
     #region ── 장비 슬롯 연동 ─────────────────────────────────────────────────────────
-    public void OnRigEquipped(ArmorItemData rig)
+    // 각 장비 그리드(조끼/배낭/파우치)가 지금 누구의 내용물을 보여주는지. 장비를 벗거나 바꿀 때 내용물을 그 장비에 돌려주는 데 쓴다.
+    readonly Dictionary<Define.ArmorType, ArmorItemData> _gridOwner = new Dictionary<Define.ArmorType, ArmorItemData>();
+
+    void ConfigureOwnedGrid(UI_GridContainer grid, Define.ArmorType type, ArmorItemData equipment, int defaultCols, int defaultRows)
     {
-        InventoryGridTransfer.ConfigureEquipmentGrid(
-            _rigGrid, rig, ArmorItemData.DefaultRigCols, ArmorItemData.DefaultRigRows,
+        _gridOwner.TryGetValue(type, out ArmorItemData previous);
+        UI_ContainerWindow.CloseFor(equipment);   // 장착하면 그 가방의 내용물은 인벤토리 화면에 펼쳐진다
+        InventoryGridTransfer.ConfigureEquipmentGrid(grid, equipment, defaultCols, defaultRows, previous,
             _pocketGrid, _playerStashGrid);
+        _gridOwner[type] = equipment;
     }
+
+    public void OnRigEquipped(ArmorItemData rig)
+        => ConfigureOwnedGrid(_rigGrid, Define.ArmorType.Vest, rig, ArmorItemData.DefaultRigCols, ArmorItemData.DefaultRigRows);
 
     public void OnBackpackEquipped(ArmorItemData backpack)
-    {
-        InventoryGridTransfer.ConfigureEquipmentGrid(
-            _backpackGrid, backpack, ArmorItemData.DefaultBackpackCols, ArmorItemData.DefaultBackpackRows,
-            _pocketGrid, _playerStashGrid);
-    }
+        => ConfigureOwnedGrid(_backpackGrid, Define.ArmorType.Backpack, backpack, ArmorItemData.DefaultBackpackCols, ArmorItemData.DefaultBackpackRows);
 
     public void OnSecureContainerEquipped(ArmorItemData container)
-    {
-        InventoryGridTransfer.ConfigureEquipmentGrid(
-            _pouchGrid, container, ArmorItemData.DefaultSecureContainerCols, ArmorItemData.DefaultSecureContainerRows,
-            _pocketGrid, _playerStashGrid);
-    }
+        => ConfigureOwnedGrid(_pouchGrid, Define.ArmorType.SecureContainer, container, ArmorItemData.DefaultSecureContainerCols, ArmorItemData.DefaultSecureContainerRows);
 
     public void OnArmorSlotChanged(Define.ArmorType armorType, ArmorItemData equipped)
     {
@@ -470,19 +613,64 @@ public class UI_InvenPopup : UI_Popup
     }
     #endregion
 
+    #region ── Ctrl+좌클릭 → 빠른 이동 ───────────────────────────────────────────────
+    // 스태시 씬: 소지 그리드/장비에서 클릭 -> 스태시, 스태시에서 클릭 -> 포켓/조끼/배낭/파우치 중 들어가는 첫 그리드(회전 포함).
+    // 레이드: 기존 우클릭 경로(루팅/장착/사용)와 동일.
+    void OnItemQuickMove(ItemData item, UI_GridContainer src)
+    {
+        if (item.IsNull() || src.IsNull()) return;
+
+        // 상점이 열려 있으면 스태시 <-> 판매대 이동은 상점이 처리한다.
+        if (UI_ShopPopup.TryHandleQuickMove(item, src)) return;
+
+        if (!IsStashScene())
+        {
+            // 레이드: 루팅 패널이 열려 있고 소지 그리드(주머니/조끼/배낭)에서 Ctrl+클릭하면 루팅 컨테이너로 보낸다.
+            UI_GridContainer lootDst = GetFirstSearchedLootGrid();
+            if (lootDst != null && FindLootGrid(src) == null
+                && (src == _pocketGrid || src == _rigGrid || src == _backpackGrid))
+            {
+                if (lootDst.TryAdd(item))
+                {
+                    InventoryGridTransfer.RemoveFromContainer(src, item);
+                    _inventoryPersistence?.SaveAll();
+                }
+                else
+                    Managers.UI.MakeSubItem<UI_Guide>().SetInfo("공간이 부족합니다!", Color.red);
+                return;
+            }
+
+            OnItemRightClick(item, src);   // 루팅 그리드 -> 소지 그리드 / 장비 장착 / 소모품 사용
+            return;
+        }
+
+        bool ok = src == _playerStashGrid
+            ? InventoryGridTransfer.TryAddToFirstAvailable(item, _pocketGrid, _rigGrid, _backpackGrid, _pouchGrid)
+            : _playerStashGrid != null && _playerStashGrid.TryAdd(item);
+
+        if (ok)
+        {
+            InventoryGridTransfer.RemoveFromContainer(src, item);
+            _inventoryPersistence?.SaveAll();
+        }
+        else
+        {
+            Managers.UI.MakeSubItem<UI_Guide>().SetInfo(
+                src == _playerStashGrid ? "인벤토리 공간이 부족합니다!" : "스태시 공간이 부족합니다!", Color.red);
+        }
+    }
+    #endregion
+
     #region ── 우클릭 → 빠른 이동 ────────────────────────────────────────────────────
     void OnItemRightClick(ItemData item, UI_GridContainer sourceContainer)
     {
-        if (Managers.Game.IsInteract == true)
-        {
-            Managers.Game.GetSlotInteract(item, sourceContainer);
-            return;
-        }
+        // 루팅 패널이 여러 개일 수 있으므로, 클릭한 그리드가 루팅 그리드면 그것을 기준으로 처리한다.
+        UI_GridContainer lootTarget = FindLootGrid(sourceContainer) ?? GetFirstSearchedLootGrid();
 
         InventoryGridTransfer.QuickMoveResult result = InventoryGridTransfer.HandleQuickMove(
             item,
             sourceContainer,
-            _lootGrid,
+            lootTarget,
             _playerStashGrid,
             EquipItem,
             TryUseItem,
@@ -687,6 +875,13 @@ public class UI_InvenPopup : UI_Popup
     {
         if (item.IsNull() == true || sourceContainer.IsNull() == true || sourceGridItem.IsNull() == true) return;
 
+        // 상점이 열려 있는 동안은 장착 금지 (Alt+클릭 / 더블클릭 / 착용하기 / 상세정보 '장착하기' 전부 여기를 지난다)
+        if (UI_ShopPopup.Instance != null && UI_ShopPopup.Instance.isActiveAndEnabled)
+        {
+            Managers.UI.MakeSubItem<UI_Guide>().SetInfo("상점에서는 장착할 수 없습니다.", Color.yellow);
+            return;
+        }
+
         if (item is ArmorItemData armor)
         {
             EquipArmorItem(armor, sourceGridItem);
@@ -783,20 +978,86 @@ public class UI_InvenPopup : UI_Popup
             : InventoryGridTransfer.TryAddToFirstAvailable(item, _pocketGrid, _rigGrid, _backpackGrid);
     }
 
+    // 우클릭/더블클릭/컨텍스트 메뉴용 (부위 자동 선정). HandleQuickMove의 Action<UseItemData, UI_GridContainer>에 맞추기 위해 유지.
     public void TryUseItem(UseItemData useItem, UI_GridContainer sourceContainer)
+        => TryUseItem(useItem, sourceContainer, null);
+
+    /// <summary>
+    /// 소모품을 사용한다.
+    /// sourceContainer가 null이면(퀵슬롯 단축키) 소지 그리드에서 아이템이 있는 곳을 찾는다.
+    /// targetPart는 건강 패널의 특정 부위에 드롭했을 때만 넘긴다.
+    /// </summary>
+    public void TryUseItem(UseItemData useItem, UI_GridContainer sourceContainer, Define.BodyPart? targetPart)
     {
+        // 즉시 사용(음식/음료)이고 최대용량·현재용량이 둘 다 1회 초과면 사용 횟수를 고르는 팝업을 띄운다.
+        bool instant = useItem.useType == Define.UseType.Food || useItem.useType == Define.UseType.Drink;
+        if (instant && useItem.maxUseValue > 1 && useItem.currentValue > 1)
+        {
+            int maxUses = Mathf.CeilToInt((float)useItem.currentValue / Mathf.Max(1, useItem.useValue));
+            if (maxUses > 1)
+            {
+                UI_NumberCheckPopup popup = Managers.UI.ShowPopupUI<UI_NumberCheckPopup>();
+                popup.SetInfo(maxUses, count => UseRepeatedly(useItem, sourceContainer, targetPart, count));
+                return;
+            }
+        }
+
+        TryUseItemOnce(useItem, sourceContainer, targetPart);
+    }
+
+    void UseRepeatedly(UseItemData useItem, UI_GridContainer sourceContainer, Define.BodyPart? targetPart, int count)
+    {
+        bool stop = false;
+        for (int i = 0; i < count && !stop; i++)
+        {
+            // 즉시 사용이라 콜백이 동기 호출된다. 바닥나 제거됐으면 더 쓰지 않는다.
+            if (!TryUseItemOnce(useItem, sourceContainer, targetPart,
+                    r => { if (r != UseItemData.UseResult.UsedRemaining) stop = true; }))
+                break;
+        }
+    }
+
+    bool TryUseItemOnce(UseItemData useItem, UI_GridContainer sourceContainer, Define.BodyPart? targetPart,
+        System.Action<UseItemData.UseResult> onResult = null)
+    {
+        UI_GridContainer source = sourceContainer != null ? sourceContainer : FindCarriedContainerOf(useItem);
+
         bool started = Managers.Game.Medical.TryStartTreatment(useItem, result =>
         {
+            onResult?.Invoke(result);
+            if (source == null) return;
+
             if (result == UseItemData.UseResult.UsedDepleted)
-                InventoryGridTransfer.RemoveFromContainer(sourceContainer, useItem);
+                InventoryGridTransfer.RemoveFromContainer(source, useItem);
             else if (result == UseItemData.UseResult.UsedRemaining)
-                sourceContainer.FindGridItem(useItem)?.RefreshUI();
-        });
+                source.FindGridItem(useItem)?.RefreshUI();
+        }, targetPart);
 
         if (!started)
         {
-            Managers.UI.MakeSubItem<UI_Guide>().SetInfo("치료할 부위가 없거나 이미 사용 중입니다.", Color.red);
+            string reason = Managers.Game.Medical.LastFailReason ?? "치료할 부위가 없거나 이미 사용 중입니다.";
+            Managers.UI.MakeSubItem<UI_Guide>().SetInfo(reason, Color.red);
         }
+
+        return started;
+    }
+
+    // 건강 패널 드롭으로 사용할 수 있는 출처인지 (스태시/루팅 그리드의 아이템은 사용 불가)
+    public bool CanUseItemFrom(UI_GridContainer container)
+    {
+        if (container == null) return false;
+        if (container == _playerStashGrid || container == _lootGridPanel) return false;
+        return FindLootGrid(container) == null;
+    }
+
+    UI_GridContainer FindCarriedContainerOf(UseItemData item)
+    {
+        foreach (UI_GridContainer grid in new[] { _pocketGrid, _rigGrid, _backpackGrid, _pouchGrid })
+        {
+            if (grid != null && grid.FindGridItem(item) != null) return grid;
+        }
+
+        return null;
     }
     #endregion
 
@@ -827,6 +1088,63 @@ public class UI_InvenPopup : UI_Popup
         inven._inventoryPersistence?.SaveAll();
         return true;
     }
+
+    /// <summary>
+    /// 퀘스트 제출 집계/차감용: 일반 보관 그리드(스태시·파우치·조끼·주머니·배낭).
+    /// 인벤 팝업이 활성일 때만 라이브 그리드를 돌려주고, 아니면 비어 있다(호출 측이 GameData로 대체).
+    /// </summary>
+    public static IEnumerable<UI_GridContainer> GetStorageGridsForQuest()
+    {
+        UI_InvenPopup inven = Instance;
+        if (inven == null || !inven.gameObject.activeInHierarchy) yield break;
+
+        if (inven._playerStashGrid != null) yield return inven._playerStashGrid;
+        if (inven._pouchGrid != null) yield return inven._pouchGrid;
+        if (inven._rigGrid != null) yield return inven._rigGrid;
+        if (inven._pocketGrid != null) yield return inven._pocketGrid;
+        if (inven._backpackGrid != null) yield return inven._backpackGrid;
+    }
+
+    /// <summary>
+    /// 조끼/가방/보안 컨테이너 안에 아이템이 들어 있는지 확인한다. (상인 판매 차단용)
+    /// 보관 중인 가방은 bag.Contents에, 장착 중인 가방은 라이브 그리드(단일 저장소)에 내용물이 있다.
+    /// </summary>
+    public static bool BagHasItems(ArmorItemData bag)
+    {
+        if (bag == null || !bag.HasContainer) return false;
+        if (bag.Contents.Count > 0) return true;
+
+        UI_InvenPopup inven = Instance;
+        if (inven == null) return false;
+        if (!Managers.Game.CurrentArmor.TryGetValue(bag.armorType, out ArmorItemData worn) || !ReferenceEquals(worn, bag)) return false;
+
+        UI_GridContainer grid = null;
+        if (bag.armorType == Define.ArmorType.Vest) grid = inven._rigGrid;
+        else if (bag.armorType == Define.ArmorType.Backpack) grid = inven._backpackGrid;
+        else if (bag.armorType == Define.ArmorType.SecureContainer) grid = inven._pouchGrid;
+        if (grid == null) return false;
+
+        foreach (UI_GridItem gi in grid.GetPlacedItems())
+            if (gi != null && gi.Item != null) return true;
+        return false;
+    }
+
+    /// <summary>라이브 그리드 내용을 GameData에 즉시 반영한다. (제출로 차감한 뒤 호출)</summary>
+    public static void SaveStorageNow() => Instance?._inventoryPersistence?.SaveAll();
+
+    /// <summary>
+    /// 맵에 설치된 퀘스트 아이템을 퀘스트 전용 그리드(QuestItemRaidGrid)에 넣는다.
+    /// 그리드가 restrictToQuestItems라 item.isQuestItem이 true여야 들어간다. 자리 없으면 false.
+    /// </summary>
+    public static bool TryPickupQuestItem(ItemData item)
+    {
+        UI_InvenPopup inven = Instance;
+        if (inven.IsNull() == true || item.IsNull() == true) return false;
+
+        UI_GridContainer grid = inven._questPanel != null ? inven._questPanel.GetQuestItemRaidGrid() : null;
+        return grid != null && grid.TryAdd(item);
+    }
+
     #endregion
 }
 

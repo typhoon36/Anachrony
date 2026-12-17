@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -15,6 +16,10 @@ namespace Scripts.UI.SubItem
         [Header("UI Components")]
         [SerializeField] TextMeshProUGUI _titleText;
         [SerializeField] UI_GridContainer _internalGrid;
+
+        [Header("Auto Search")]
+        [Tooltip("켜면 컨테이너를 여는 즉시 검색 버튼을 누른 것처럼 수색이 자동으로 시작된다. (수색 시간/스피너/취소 버튼은 그대로)")]
+        [SerializeField] bool _autoSearchOnOpen = true;
 
         [Header("Unsearched Overlay")]
         [SerializeField] GameObject _unsearchedOverlay;
@@ -33,6 +38,7 @@ namespace Scripts.UI.SubItem
         bool _isSearched = false;
 
         UI_GridItem _lockedContainerItem;
+        readonly List<ItemData> _unplaced = new List<ItemData>(); // 그리드 공간 부족으로 못 놓은 아이템 (닫을 때 보존)
 
         public override bool Init()
         {
@@ -54,6 +60,7 @@ namespace Scripts.UI.SubItem
             _lootData = lootData;
             _onSearchComplete = onSearchComplete;
             _isSearched = false;
+            _unplaced.Clear();
 
             // 이전 컨테이너로 실행 중이던 수색 코루틴이 있다면 정리
             if (_searchCoroutine != null)
@@ -69,8 +76,12 @@ namespace Scripts.UI.SubItem
             // 내부 그리드 리사이징 (수색 완료 전엔 안 보일 수 있으나 미리 세팅)
             if (_internalGrid != null)
             {
+                _internalGrid.ClearAllSilently();   // 재사용 시 이전 아이템 뷰 정리 (전역 이벤트 없이)
                 _internalGrid.transform.DestroyAllChildren();
+                _internalGrid.SetCellSize(LootCellSize, _internalGrid.CellSpacing);   // 프리팹 값(64)이 플레이어 그리드(128)보다 작아 상자 칸이 절반으로 보였다
                 _internalGrid.Resize(lootData.Cols, lootData.Rows);
+                _internalGrid.SetLootSource(true);  // 이 그리드에서 나가는 아이템에 FIR 부여
+                FitGridLayout();
                 _lockedContainerItem = null;
 
                 // 컨테이너 자신(조끼/배낭 등)을 (0,0)에 자기 그리드 크기만큼 차지하는
@@ -127,6 +138,35 @@ namespace Scripts.UI.SubItem
 
             if (_searchProgressBar != null)
                 _searchProgressBar.fillAmount = 0f;
+
+            // 처음 여는 컨테이너는 자동 수색이 켜져 있으면 검색 버튼을 누른 것과 같은 경로(OnClickSearch)로 수색을 시작한다.
+            // 수색 시간(스탯 반영), 스피너, 취소 버튼이 그대로 동작하고, 경험치 콜백은 수색이 끝날 때 첫 1회만 호출된다.
+            if (lootData.IsSearched)
+                CompleteSearch(false);
+            else if (_autoSearchOnOpen && gameObject.activeInHierarchy)
+                OnClickSearch();
+        }
+
+        // GridArea에는 레이아웃 요소가 없어 높이가 0으로 접히므로, 그리드 크기를 LayoutElement로 알려준다.
+        // 그리드는 좌상단 기준으로 고정(타르코프처럼 왼쪽 정렬).
+        // 플레이어 소지 그리드(PocketContentRow 등)와 같은 칸 크기
+        const float LootCellSize = 128f;
+
+        void FitGridLayout()
+        {
+            RectTransform gridRt = _internalGrid.GetComponent<RectTransform>();
+            gridRt.anchorMin = gridRt.anchorMax = new Vector2(0f, 1f);
+            gridRt.pivot = new Vector2(0f, 1f);
+            gridRt.anchoredPosition = Vector2.zero;
+
+            if (gridRt.parent is RectTransform area && area != transform)
+            {
+                LayoutElement le = area.GetComponent<LayoutElement>();
+                if (le == null) le = area.gameObject.AddComponent<LayoutElement>();
+                le.preferredWidth = gridRt.sizeDelta.x;
+                le.preferredHeight = gridRt.sizeDelta.y;
+            }
+
         }
 
         // 수색 시작 전(대기) 상태로 스피너/취소버튼/타이머 텍스트를 되돌린다.
@@ -240,25 +280,78 @@ namespace Scripts.UI.SubItem
                 yield return null;
             }
 
-            // 수색 완료
+            CompleteSearch(true);
+        }
+
+        // 수색 완료 처리. notify == false면(이미 수색한 컨테이너를 다시 열 때) 경험치 콜백을 호출하지 않는다.
+        void CompleteSearch(bool notify)
+        {
             _isSearched = true;
+            if (_lootData != null) _lootData.IsSearched = true;
+
             if (_unsearchedOverlay != null) _unsearchedOverlay.SetActive(false);
             if (_internalGrid != null) _internalGrid.gameObject.SetActive(true);
             if (_searchButton != null) _searchButton.gameObject.SetActive(false);
 
             ResetSearchStateUI();
 
-            if (_internalGrid != null && _lootData.Items != null)
+            _unplaced.Clear();
+            if (_internalGrid != null && _lootData != null && _lootData.Items != null)
             {
-                foreach (var item in _lootData.Items)
+                foreach (var item in new List<ItemData>(_lootData.Items))
                 {
-                    _internalGrid.TryAdd(item);
+                    if (!_internalGrid.TryAdd(item))
+                        _unplaced.Add(item);
                 }
             }
 
-            // 경험치 지급 등 외부 콜백
-            _onSearchComplete?.Invoke(this);
             _searchCoroutine = null;
+
+            if (notify) _onSearchComplete?.Invoke(this);
+        }
+
+        public UI_GridContainer InternalGrid => _internalGrid;
+        public bool IsSearched => _isSearched;
+
+        /// <summary>
+        /// 그리드에 남은 아이템을 LootContainer.Items에 다시 반영한다. (다시 열었을 때 같은 상태 유지)
+        /// </summary>
+        public void SyncItemsToData()
+        {
+            if (_lootData == null || _lootData.Items == null || !_isSearched) return;
+
+            var kept = new List<ItemData>();
+            if (_internalGrid != null)
+            {
+                foreach (UI_GridItem gi in _internalGrid.GetPlacedItems())
+                {
+                    if (gi == null || gi.IsLocked || gi.Item == null) continue;
+                    kept.Add(gi.Item);
+                }
+            }
+            kept.AddRange(_unplaced);
+
+            _lootData.Items.Clear();
+            _lootData.Items.AddRange(kept);
+        }
+
+        /// <summary>
+        /// 루팅 창을 닫을 때: 내용물 저장 -> 그리드 비우기 -> 풀로 반환.
+        /// </summary>
+        public void Release()
+        {
+            if (_searchCoroutine != null)
+            {
+                StopCoroutine(_searchCoroutine);
+                _searchCoroutine = null;
+            }
+
+            SyncItemsToData();
+            if (_internalGrid != null) _internalGrid.ClearAllSilently();
+
+            _lootData = null;
+            _onSearchComplete = null;
+            Managers.Resource.Destroy(gameObject);
         }
 
         // 수색 성공 시 경험치를 위해 원본 컨테이너 정보를 리턴

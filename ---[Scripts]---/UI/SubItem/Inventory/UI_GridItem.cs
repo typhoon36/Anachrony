@@ -16,7 +16,10 @@ public class UI_GridItem : MonoBehaviour,
 {
     [SerializeField] Image _iconImage;
     [SerializeField] TextMeshProUGUI _countText;
+    [SerializeField] TextMeshProUGUI _NameText;
     [SerializeField] Image _background;
+    [SerializeField] UI_ItemBadge _badge;   // 보험 아이콘/하이라이트 + 인레이드 체크
+    Image _dragTintOverlay;                 // 드래그 유효/무효 표시용 (런타임 생성)
 
     public ItemData Item { get; set; }
     public UI_GridContainer Container { get; set; }
@@ -33,6 +36,16 @@ public class UI_GridItem : MonoBehaviour,
     Vector2 _iconPadding;
     bool _iconPaddingCaptured;
 
+    // 아이콘 스프라이트는 전부 512x512 정사각형 캔버스에 총이 가로로 길게 그려져 있다.
+    // 소총/샷건처럼 가로로 긴 칸에 "칸 안에 맞춰서" 넣으면 총이 칸 높이만큼만 작게 보인다.
+    // -> 권총을 제외한 무기는 "가로 폭에 맞춘 정사각형"을 칸 중앙에 두고 위아래로 넘치게 둔다(투명 영역이라 안 보임).
+    //    좌우 여백 64 = 샷건 기준 Left/Right 64, Top/Bottom -192 (칸 높이에 맞춰 자동 계산).
+    const float LongGunSideMargin = 64f;
+    const float ContentFitMargin = 8f;   // 불투명 영역 기준 맞춤에서는 좌우 여백을 작게 (64면 5x1 같은 칸에서 총이 너무 작아진다)
+
+    bool UsesFitWidthIcon()
+        => Item is WeaponItemData w && w.weaponType != Define.WeaponType.Pistol && w.weaponType != Define.WeaponType.Unknown;
+
     // 드래그 시작 시점의 회전 상태 (맞교환/복귀 계산용)
     public bool OriginRotated => _origRotated;
     public bool IsSearched => _isSearched;
@@ -44,6 +57,11 @@ public class UI_GridItem : MonoBehaviour,
 
     static bool IsCtrlHeld() => Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
+    static bool IsShiftHeld() => Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+
+    // 드래그 중에는 컨테이너 창(별도 캔버스) 위로도 보이도록 자기 캔버스를 최상단 정렬로 올린다.
+    Canvas _dragCanvas;
+    const int DragSortingOrder = 28500;
 
     /// <summary>드래그 중 R키로 돌렸더라도, 그리드에 기록된 점유 칸 기준(원래 회전)으로 되돌린다. 제거 직전에 호출.</summary>
     public void RestoreRotationForRemoval()
@@ -72,23 +90,87 @@ public class UI_GridItem : MonoBehaviour,
 
         RectTransform icon = _iconImage.rectTransform;
 
+        bool fitWidth = UsesFitWidthIcon();
+
         if (IsRotated)
         {
             icon.anchorMin = icon.anchorMax = new Vector2(0.5f, 0.5f);
             icon.pivot = new Vector2(0.5f, 0.5f);
             icon.anchoredPosition = Vector2.zero;
-            icon.sizeDelta = new Vector2(size.y - _iconPadding.y, size.x - _iconPadding.x);
+
+            if (fitWidth && ApplyContentFitIcon(icon, new Vector2(size.y - ContentFitMargin * 2f, size.x), 90f))
+            {
+                // 불투명 영역 기준으로 배치 완료 (아래 icon.localEulerAngles는 ApplyContentFitIcon이 설정)
+                _iconImage.preserveAspect = true;
+                return;
+            }
+            else if (fitWidth)
+            {
+                // 90도 돌린 상태: 긴 축은 칸의 세로(size.y). 정사각형 한 변을 긴 축에 맞춘다.
+                float side = Mathf.Max(size.y - LongGunSideMargin * 2f, Mathf.Min(size.x, size.y));
+                icon.sizeDelta = new Vector2(side, side);
+            }
+            else
+            {
+                icon.sizeDelta = new Vector2(size.y - _iconPadding.y, size.x - _iconPadding.x);
+            }
             icon.localEulerAngles = new Vector3(0f, 0f, 90f);
+            icon.localScale = Vector3.one;
         }
         else
         {
             icon.anchorMin = Vector2.zero;
             icon.anchorMax = Vector2.one;
             icon.pivot = new Vector2(0.5f, 0.5f);
-            icon.offsetMin = new Vector2(_iconPadding.x * 0.5f, _iconPadding.y * 0.5f);
-            icon.offsetMax = new Vector2(-_iconPadding.x * 0.5f, -_iconPadding.y * 0.5f);
+
+            if (fitWidth && ApplyContentFitIcon(icon, new Vector2(size.x - ContentFitMargin * 2f, size.y), 0f))
+            {
+                _iconImage.preserveAspect = true;
+                return;
+            }
+            else if (fitWidth)
+            {
+                // Left/Right = 64, Top/Bottom = -(정사각형 변 - 칸 높이) / 2  (예: 5x1 샷건 -> 64, -192, 64, -192)
+                float side = Mathf.Max(size.x - LongGunSideMargin * 2f, Mathf.Min(size.x, size.y));
+                float extra = (side - size.y) * 0.5f;
+                icon.offsetMin = new Vector2(LongGunSideMargin, -extra);
+                icon.offsetMax = new Vector2(-LongGunSideMargin, extra);
+            }
+            else
+            {
+                icon.offsetMin = new Vector2(_iconPadding.x * 0.5f, _iconPadding.y * 0.5f);
+                icon.offsetMax = new Vector2(-_iconPadding.x * 0.5f, -_iconPadding.y * 0.5f);
+            }
             icon.localEulerAngles = Vector3.zero;
+            icon.localScale = Vector3.one;
         }
+        _iconImage.preserveAspect = true;
+    }
+
+    // 장총 스프라이트는 정사각형 + 투명 여백이고 총의 세로 위치도 스프라이트마다 다르다.
+    // 불투명 영역(SpriteContentBounds)을 칸 안(box)에 비율 유지로 맞춰 넣고, 총 중심을 칸 중심에 둔다.
+    // 그러면 위아래로 넘쳐 이웃 아이템/배지를 가리거나(샷건 버그) 가려지는 일이 없다.
+    // 읽을 수 없는 스프라이트면 false를 반환해 기존(정사각형 fit-width) 방식을 쓴다.
+    bool ApplyContentFitIcon(RectTransform icon, Vector2 box, float angle)
+    {
+        Sprite sp = _iconImage.sprite;
+        if (sp == null || box.x <= 1f || box.y <= 1f) return false;
+        if (!SpriteContentBounds.TryGet(sp, out Rect nb)) return false;
+
+        float cw = nb.width * sp.rect.width;
+        float ch = nb.height * sp.rect.height;
+        if (cw < 1f || ch < 1f) return false;
+
+        float s = Mathf.Min(box.x / cw, box.y / ch);
+        Vector2 full = new Vector2(sp.rect.width * s, sp.rect.height * s);
+        Vector2 off = new Vector2((0.5f - nb.center.x) * full.x, (0.5f - nb.center.y) * full.y);
+
+        icon.anchorMin = icon.anchorMax = icon.pivot = new Vector2(0.5f, 0.5f);
+        icon.sizeDelta = full;
+        icon.localEulerAngles = new Vector3(0f, 0f, angle);
+        icon.localScale = Vector3.one;
+        icon.anchoredPosition = angle == 0f ? off : new Vector2(-off.y, off.x);
+        return true;
     }
 
     Canvas _canvas;
@@ -142,6 +224,9 @@ public class UI_GridItem : MonoBehaviour,
         _rt = GetComponent<RectTransform>();
         _canvas = GetComponentInParent<Canvas>();
 
+        // 프리팹에서 _badge 연결을 빠뜨려도 배지가 프리팹 기본값(전부 켜짐)으로 남지 않게 한다.
+        if (_badge == null) _badge = GetComponentInChildren<UI_ItemBadge>(true);
+
         if (_iconImage != null && _iconPaddingCaptured == false)
         {
             Vector2 d = _iconImage.rectTransform.sizeDelta;
@@ -149,7 +234,81 @@ public class UI_GridItem : MonoBehaviour,
             _iconPaddingCaptured = true;
         }
 
+        // 칸 수가 다른 아이템(리그 4x3, 무기 5x2 ...)에서 스프라이트가 찌그러지지 않게 비율 유지
+        if (_iconImage != null)
+        {
+            _iconImage.preserveAspect = true;
+            _iconImage.raycastTarget = false;   // 무기 아이콘이 칸 밖(위아래)으로 넘쳐도 이웃 칸의 클릭/드롭을 가로채지 않게 한다
+        }
+
+        if (_NameText == null) _NameText = CreateNameText();
+        ApplyNameAutoSize();
+
         RefreshUI();
+    }
+
+    // 이름이 길면 칸에 맞게 글자 크기를 줄인다. 프리팹에 지정한 Font Size가 최대값, NameMinFontSize가 최소값.
+    const float NameMinFontSize = 10f;
+
+    void ApplyNameAutoSize()
+    {
+        if (_NameText == null) return;
+
+        if (!_NameText.enableAutoSizing)
+        {
+            _NameText.fontSizeMax = _NameText.fontSize;
+            _NameText.fontSizeMin = Mathf.Min(NameMinFontSize, _NameText.fontSize);
+            _NameText.enableAutoSizing = true;
+        }
+        _NameText.overflowMode = TextOverflowModes.Ellipsis;   // 최소 크기로도 안 들어가면 말줄임
+    }
+
+
+
+    // 프리팹에 ItemNameText를 연결해 두지 않았을 때를 위한 대비. 프리팹 값(ItemNameText)이 있으면 그것을 쓴다.
+    TextMeshProUGUI CreateNameText()
+    {
+        GameObject go = new GameObject("ItemNameText", typeof(RectTransform), typeof(TextMeshProUGUI));
+        RectTransform rt = (RectTransform)go.transform;
+        rt.SetParent(transform, false);
+        rt.anchorMin = new Vector2(0f, 1f);
+        rt.anchorMax = new Vector2(1f, 1f);
+        rt.pivot = new Vector2(0f, 1f);
+        rt.anchoredPosition = new Vector2(6f, -4f);
+        rt.sizeDelta = new Vector2(-30f, 32f);   // 오른쪽 24px은 우상단 보험 아이콘 자리
+
+        TextMeshProUGUI tmp = go.GetComponent<TextMeshProUGUI>();
+        if (_countText != null) tmp.font = _countText.font;
+        tmp.fontSize = 22f;
+        tmp.enableAutoSizing = true;
+        tmp.fontSizeMin = 12f;
+        tmp.fontSizeMax = 22f;
+        tmp.alignment = TextAlignmentOptions.TopLeft;
+        tmp.textWrappingMode = TextWrappingModes.NoWrap;
+        tmp.overflowMode = TextOverflowModes.Ellipsis;
+        tmp.raycastTarget = false;
+        tmp.color = Color.white;
+
+        // 배지(맨 위)보다는 아래, 아이콘/개수 텍스트보다는 위
+        Transform badge = _badge != null ? _badge.transform : null;
+        if (badge != null && badge.parent == transform) go.transform.SetSiblingIndex(badge.GetSiblingIndex());
+        return tmp;
+    }
+
+
+    /// <summary>
+    /// 루팅 컨테이너에서 아이템을 꺼냈을 때 호출한다. FIR 플래그/경험치를 처리하고, 이미 화면에 만들어진 같은 아이템의 UI를 다시 그려
+    /// 인레이드 배지가 바로 보이게 한다. (이동 직후에 플래그를 세우는 경로가 많아서, 갱신 없이는 다음 드래그 때까지 배지가 안 보였다)
+    /// </summary>
+    public static void NotifyLooted(ItemData item)
+    {
+        Managers.Game.Stats.OnItemLooted(item);
+        if (item == null) return;
+
+        foreach (UI_GridItem gi in FindObjectsByType<UI_GridItem>())
+        {
+            if (gi != null && gi.Item == item) gi.RefreshUI();
+        }
     }
 
     public void RefreshUI()
@@ -164,9 +323,16 @@ public class UI_GridItem : MonoBehaviour,
 
         if (_countText != null)
         {
+
             if (Item is AmmoItemData ammoItem && ammoItem.itemCount > 1)
             {
                 _countText.text = ammoItem.itemCount.ToString();
+                _countText.enabled = true;
+            }
+            else if (Item is UseItemData useItem && useItem.maxUseValue > 1)
+            {
+                // 소모품: 남은 용량/전체 용량
+                _countText.text = $"{useItem.currentValue}/{useItem.maxUseValue}";
                 _countText.enabled = true;
             }
             else if (Item is MagazineItemData magItem)
@@ -184,8 +350,13 @@ public class UI_GridItem : MonoBehaviour,
             else _countText.enabled = false;
         }
 
+        if (_NameText != null)
+            _NameText.text = string.IsNullOrEmpty(Item.itemName) ? string.Empty : Loc.Get(Item.itemName);
+
         if (_background != null)
             _background.color = CategoryColor(Item.itemType);
+
+        _badge?.Refresh(Item, _isSearched, true, Container != null && Container.IsLootSource);   // 미수색 상태에선 숨김 (CompleteSearch가 RefreshUI를 다시 호출)
     }
 
 
@@ -195,7 +366,7 @@ public class UI_GridItem : MonoBehaviour,
 
         if (_canvas == null) _canvas = GetComponentInParent<Canvas>();
         UI_GridContainer.DraggingItem = this;
-        _splitMoveHeld = IsCtrlHeld();
+        _splitMoveHeld = IsCtrlHeld() || IsShiftHeld();   // Ctrl/Shift+드래그: 개수 지정 이동
 
         _originalParent = transform.parent;
         _originalSiblingIndex = transform.GetSiblingIndex();
@@ -216,12 +387,15 @@ public class UI_GridItem : MonoBehaviour,
         transform.SetParent(_canvas.transform, true);
         transform.SetAsLastSibling();
 
+        _dragCanvas = gameObject.GetOrAddComponent<Canvas>();
+        _dragCanvas.overrideSorting = true;
+        _dragCanvas.sortingOrder = DragSortingOrder;
     }
 
     public void OnDrag(PointerEventData e)
     {
         // 드롭 직전에 Ctrl을 눌렀다 뗐다 해도 반영되도록 매 프레임 갱신
-        _splitMoveHeld = IsCtrlHeld();
+        _splitMoveHeld = IsCtrlHeld() || IsShiftHeld();
 
         Camera cam = GetEventCamera();
         DragTopLeftScreen = e.position - _grabOffset;
@@ -253,16 +427,67 @@ public class UI_GridItem : MonoBehaviour,
             Vector2Int cell = _hoverContainer.WorldToCell(DragTopLeftScreen, EffectiveWidth, EffectiveHeight);
             bool ok = _hoverContainer.CanPlace(EffectiveWidth, EffectiveHeight,
                                                cell.x, cell.y, this, Item)
-                      || _hoverContainer.CanSwap(this, cell); // 맞교환 가능해도 초록으로 표시
+                   || _hoverContainer.CanSwap(this, cell)
+                   || _hoverContainer.CanDropOnItemAt(this, cell);   // 스택 병합/탄창 장전 등 아이템 위 드롭
 
             _hoverContainer.ShowHighlight(cell.x, cell.y,
                                           EffectiveWidth, EffectiveHeight, ok);
+            SetDragTint(ok);
         }
+        else
+        {
+            SetDragTint(null);
+        }
+    }
+
+    // 드래그 중인 아이템 자체를 틴트한다. (바닥 셀 하이라이트는 드래그 아이템/배치된 아이템에 가려짐)
+    // ok: true=초록, false=빨강, null=원복
+    void SetDragTint(bool? ok)
+    {
+        if (Item == null) return;
+        Color tint = ok == null ? Color.white
+                   : ok.Value ? new Color(0.6f, 1f, 0.6f, 1f)
+                              : new Color(1f, 0.35f, 0.35f, 1f);
+
+        if (_background != null)
+            _background.color = ok == null ? CategoryColor(Item.itemType) : tint;
+
+        // 1칸 아이템은 아이콘이 배경을 완전히 덮어 틴트가 안 보인다. 아이콘 위에 반투명 오버레이를 얹는다.
+        EnsureDragTintOverlay();
+        _dragTintOverlay.color = ok == null ? Color.clear
+                               : ok.Value ? new Color(0.2f, 0.9f, 0.2f, 0.40f)
+                                          : new Color(0.95f, 0.15f, 0.15f, 0.55f);
+        if (ok != null) _dragTintOverlay.transform.SetAsLastSibling();
+    }
+
+    void EnsureDragTintOverlay()
+    {
+        if (_dragTintOverlay != null) return;
+
+        GameObject go = new GameObject("DragTintOverlay", typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(transform, false);
+        RectTransform rt = (RectTransform)go.transform;
+        rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+        rt.offsetMin = rt.offsetMax = Vector2.zero;
+
+        _dragTintOverlay = go.GetComponent<Image>();
+        _dragTintOverlay.raycastTarget = false;
+        _dragTintOverlay.color = Color.clear;
     }
 
     public void OnEndDrag(PointerEventData e)
     {
-        if (_dragGroup != null) _dragGroup.blocksRaycasts = true;
+        if (_dragCanvas != null)
+        {
+            Destroy(_dragCanvas);
+            _dragCanvas = null;
+        }
+        SetDragTint(null);
+
+        if (_dragGroup != null)
+        {
+            _dragGroup.blocksRaycasts = true;
+        }
 
         _hoverContainer?.ClearHighlight();
         _hoverContainer = null;
@@ -408,6 +633,14 @@ public class UI_GridItem : MonoBehaviour,
         // 잠긴 아이템(컨테이너 자체를 나타내는 장식용 슬롯 등)은 상호작용 메뉴를 열지 않음
         if (IsLocked) return;
 
+        // 마우스 가운데 버튼: 아이템 검사(Examine) - 타르코프와 동일
+        if (e.button == PointerEventData.InputButton.Middle)
+        {
+            if (!_isSearched) return;
+            Managers.UI.ShowPopupUI<UI_ItemDetailPopup>()?.Open(Item);
+            return;
+        }
+
         if (e.button == PointerEventData.InputButton.Left)
         {
             // 미수색 상태에서 좌클릭 → 수색 시작 (이미 진행 중이면 무시, 취소는 X 버튼으로만)
@@ -417,8 +650,15 @@ public class UI_GridItem : MonoBehaviour,
                 return;
             }
 
-            // Ctrl+좌클릭: 무기에 꽂힌 탄창 분리
-            if (Input.GetKey(KeyCode.LeftControl) && Item is WeaponItemData magWeapon && magWeapon.SupportsMagazine)
+            // Ctrl+좌클릭: 빠른 이동 (타르코프). 스태시 씬: 스태시 <-> 소지 그리드, 레이드: 기존 우클릭 경로
+            if (IsCtrlHeld() && !Input.GetKey(KeyCode.LeftShift))
+            {
+                GearPopupEvents.OnItemQuickMove?.Invoke(Item, Container);
+                return;
+            }
+
+            // Ctrl+Shift+좌클릭: 무기에 꽂힌 탄창 분리
+            if (IsCtrlHeld() && Item is WeaponItemData magWeapon && magWeapon.SupportsMagazine)
             {
                 WeaponMagazineService.TryDetach(magWeapon, Container, this);
                 return;
@@ -438,22 +678,39 @@ public class UI_GridItem : MonoBehaviour,
                 return;
             }
 
-            // 일반 좌클릭: 아이템 컨텍스트 메뉴 (상세정보/재장전/착용/수리/보험/검색/버리기)
+            // 더블클릭: 기본 동작 (컨테이너 창 열기 / 장착 / 소모품 사용). 일반 좌클릭은 아무 동작 없음 (타르코프)
+            if (e.clickCount >= 2) DoubleClickAction();
+            return;
+        }
+
+        // 우클릭: 아이템 컨텍스트 메뉴 (상세정보/재장전/착용/수리/보험/검색/버리기). 빠른 이동은 Ctrl+좌클릭
+        if (e.button == PointerEventData.InputButton.Right)
+        {
+            if (!_isSearched) return;   // 수색 전엔 메뉴 없음
             UI_ItemContextMenu.OpenFor(new UI_ItemContextMenu.ItemContextInfo
             {
                 item = Item,
                 container = Container,
                 gridItem = this,
             }, e.position);
+        }
+    }
 
+    void DoubleClickAction()
+    {
+        if (Item == null) return;
+
+        if (Item is ArmorItemData bag && bag.TryGetContainerSize(out _, out _))
+        {
+            UI_ContainerWindow.Open(bag, Input.mousePosition);
             return;
         }
 
-        if (e.button == PointerEventData.InputButton.Right)
-        {
-            if (!_isSearched) return; // 수색 전엔 빠른 이동 불가
-            GearPopupEvents.OnItemRightClick?.Invoke(Item, Container);
-        }
+        UI_InvenPopup inven = UI_InvenPopup.Instance;
+        if (inven.IsNull()) return;
+
+        if (Item is UseItemData use) { inven.TryUseItem(use, Container); return; }
+        if (Item is EquipmentData) inven.EquipItem(Item, Container, this);
     }
 
     // ── 스택 분리(Split) ────────────────────────────────────────────────────
@@ -788,6 +1045,11 @@ public class UI_GridItem : MonoBehaviour,
             var quick = r.gameObject.GetComponentInParent<IGridDropTarget>();
             if (quick != null && quick.CanAccept(Item)) return quick as Component;
 
+            // 방탄 리그 <-> 방탄복 동시 장착 불가: 드롭 시 이유를 안내한다.
+            if (quick is UI_ArmorSlot armorSlot && Item is ArmorItemData dragArmor
+                && armorSlot.armorType == dragArmor.armorType && ArmorEquipRules.HasConflict(dragArmor))
+                _fullMessage = Loc.Get(ArmorEquipRules.ConflictMessage);
+
             // 같은 구경의 탄창/리볼버가 이미 가득 찬 경우: 드롭 시 안내 문구를 띄우기 위해 기억
             if (quick is UI_GridItem target && Item is AmmoItemData ammoItem)
             {
@@ -799,6 +1061,10 @@ public class UI_GridItem : MonoBehaviour,
 
             var cont = r.gameObject.GetComponentInParent<UI_GridContainer>();
             if (cont != null) return cont;
+
+            // 드롭 대상이 아닌 UI(위에 열린 팝업의 Background 등)가 먼저 맞았다면 그 아래는 가려진 것이다.
+            // 계속 내려가면 아래 깔린 팝업의 그리드가 타겟이 되므로 여기서 멈춘다.
+            if (quick == null) break;
         }
         return null;
     }
@@ -817,6 +1083,10 @@ public class UI_GridItem : MonoBehaviour,
     // 탄창 위에 탄약을 드롭 -> 장전 / 동일 아이템끼리 드롭 -> 스택 병합
     public bool CanAccept(ItemData item)
     {
+        // 조끼/배낭/파우치 아이템 위에 드롭 -> 그 안의 빈 칸에 넣는다. (맞교환보다 우선)
+        if (Item is ArmorItemData bag && item != Item && bag.HasContainer && bag.CanReceive(item))
+            return true;
+
         if (Item is MagazineItemData mag && item is AmmoItemData ammo)
             return ammo.caliber == mag.caliber && !mag.IsFull;
 
@@ -847,6 +1117,13 @@ public class UI_GridItem : MonoBehaviour,
 
     public void OnGridItemDropped(UI_GridItem droppedGridItem)
     {
+        if (Item is ArmorItemData targetBag && droppedGridItem.Item != Item
+            && targetBag.HasContainer && targetBag.CanReceive(droppedGridItem.Item))
+        {
+            StoreDroppedIntoBag(targetBag, droppedGridItem);
+            return;
+        }
+
         if (Item is MagazineItemData mag && droppedGridItem.Item is AmmoItemData ammo)
         {
             int loaded = mag.LoadAmmo(ammo, ammo.itemCount); // 갖고 있는 만큼 최대한 채움
@@ -903,6 +1180,40 @@ public class UI_GridItem : MonoBehaviour,
     }
 
     /// <summary>
+    /// 드래그한 아이템을 이 가방/리그 안으로 옮긴다.
+    /// 창이 열려 있으면 창의 격자에 바로 놓고(창이 contents를 동기화), 닫혀 있으면 contents에 직접 기록한다.
+    /// </summary>
+    void StoreDroppedIntoBag(ArmorItemData bag, UI_GridItem dropped)
+    {
+        UI_GridContainer source = dropped.Container;
+        ItemData moving = dropped.Item;
+        if (source == null || moving == null) return;
+
+        // 컨테이너 간 이동(MoveWholeItem)과 같은 순서: 원본 제거 -> 대상 추가. 실패하면 원위치로 롤백.
+        dropped.RestoreRotationForRemoval();
+        Vector2Int origin = source._placed.TryGetValue(dropped, out Vector2Int p) ? p : Vector2Int.zero;
+        bool originRotated = dropped.IsRotated;
+        bool fromLoot = source.IsLootSource;
+
+        source.RemoveItem(dropped);
+
+        bool stored = UI_ContainerWindow.TryGetOpenGrid(bag, out UI_GridContainer windowGrid)
+            ? windowGrid.TryAdd(moving)
+            : bag.StoreInContents(moving);
+
+        if (!stored)
+        {
+            source.AddItem(moving, origin.x, origin.y, originRotated);   // 롤백
+            Managers.UI.MakeSubItem<UI_Guide>().SetInfo(Loc.Get("공간이 없습니다."), Color.red);
+            return;
+        }
+
+        if (fromLoot) NotifyLooted(moving);
+        Managers.Game.Inventory?.MarkWeightDirty();
+        UI_InvenPopup.Instance?.SaveInventory();
+    }
+
+    /// <summary>
     /// source 스택에서 requestedCount개를 이 스택으로 옮긴다.
     /// 팝업 확인 사이에 아이템이 사라지거나 바뀌었을 수 있어 실행 시점에 다시 검증한다.
     /// </summary>
@@ -936,5 +1247,6 @@ public static class GearPopupEvents
     // UI_ItemTooltipPopup의 위치 기준점(= UI_ItemSlot이 넘기는 icon.transform과 동일한 역할)으로 사용된다.
     public static System.Action<ItemData, RectTransform> OnItemHover;
     public static System.Action<ItemData, UI_GridContainer> OnItemRightClick;
+    public static System.Action<ItemData, UI_GridContainer> OnItemQuickMove;   // Ctrl+좌클릭 빠른 이동
     public static System.Action<ItemData> OnEquipRequested;
 }

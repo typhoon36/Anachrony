@@ -5,7 +5,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using TMPro;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 /*
  * File: LocalizationExtractor.cs
@@ -23,6 +25,9 @@ public static class LocalizationExtractor
     // SetInfo("...") 처럼 따옴표로 바로 시작하는 리터럴 ($"..." 보간 문자열은 제외)
     static readonly Regex CodeCall = new Regex("(?:SetInfo|ShowGuide|Guide|Loc\\.Get|Loc\\.Format)\\(\\s*\"((?:[^\"\\\\\r\n]|\\\\.)*)\"");
     static readonly Regex CodeInterpolated = new Regex("(?:SetInfo|ShowGuide|Guide|Loc\\.Get|Loc\\.Format)\\(\\s*\\$\"[^\"\r\n]*[\uAC00-\uD7A3]");
+
+    // 씬에 배치된 오브젝트가 인스펙터로 들고 있는 한글 이름 필드 (탈출구/상자/문/퀘스트 지점 등)
+    static readonly string[] SceneStringFields = { "extractName", "_containerName", "_doorName", "_spotName", "_itemNameOverride" };
 
     static string Unescape(string s) => s.Replace("\\n", "\n").Replace("\\\"", "\"");
 
@@ -96,6 +101,20 @@ public static class LocalizationExtractor
             skippedInterpolated += CodeInterpolated.Matches(code).Count;
         }
 
+        // 상인 ScriptableObject (이름/설명은 에셋에 들어 있어 프리팹·코드 검색에 안 잡힌다)
+        foreach (string guid in AssetDatabase.FindAssets("t:TraderData", new[] { "Assets" }))
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            TraderData trader = AssetDatabase.LoadAssetAtPath<TraderData>(path);
+            if (trader == null) continue;
+
+            added += AddIfNew(order, en, source, trader.traderName, "TraderData.Name");
+            added += AddIfNew(order, en, source, trader.traderDescription, "TraderData.Description");
+        }
+
+        // 씬: TMP 글자 + 인스펙터 한글 이름 필드
+        added += ExtractScenes(order, en, source);
+
         Directory.CreateDirectory(OutputDir);
         var sb = new StringBuilder();
         sb.Append("ko,en,source\n");
@@ -109,6 +128,66 @@ public static class LocalizationExtractor
 
         Debug.Log($"[Localization] 총 {order.Count}개 (새로 추가 {added}개) -> {OutputPath}\n" +
                   $"보간 문자열($\"...\") {skippedInterpolated}곳은 키로 쓸 수 없어 제외했습니다. Loc.Format(\"...{{0}}...\", 값) 으로 바꿔야 합니다.");
+    }
+
+    static int AddIfNew(List<string> order, Dictionary<string, string> en, Dictionary<string, string> source, string ko, string from)
+    {
+        if (string.IsNullOrEmpty(ko)) return 0;
+        ko = ko.Replace("\r\n", "\n");
+        if (Hangul.IsMatch(ko) == false || en.ContainsKey(ko)) return 0;
+
+        order.Add(ko);
+        en[ko] = "";
+        source[ko] = from;
+        return 1;
+    }
+
+    static int ExtractScenes(List<string> order, Dictionary<string, string> en, Dictionary<string, string> source)
+    {
+        string[] guids = AssetDatabase.FindAssets("t:Scene", new[] { "Assets" });
+        if (guids.Length == 0) return 0;
+
+        // 씬을 열었다 닫으므로, 저장 안 된 변경이 있으면 먼저 묻는다. 취소하면 씬 검색만 건너뛴다.
+        if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo() == false) return 0;
+
+        SceneSetup[] setup = EditorSceneManager.GetSceneManagerSetup();
+        int added = 0;
+        try
+        {
+            foreach (string guid in guids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                Scene scene = SceneManager.GetSceneByPath(path);
+                bool wasLoaded = scene.IsValid() && scene.isLoaded;
+                if (wasLoaded == false) scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+
+                string from = Path.GetFileNameWithoutExtension(path) + ".unity";
+                foreach (GameObject root in scene.GetRootGameObjects())
+                {
+                    foreach (TMP_Text t in root.GetComponentsInChildren<TMP_Text>(true))
+                        added += AddIfNew(order, en, source, t.text, from);
+
+                    foreach (MonoBehaviour mb in root.GetComponentsInChildren<MonoBehaviour>(true))
+                    {
+                        if (mb == null) continue; // 스크립트가 빠진 컴포넌트
+                        var so = new SerializedObject(mb);
+                        foreach (string field in SceneStringFields)
+                        {
+                            SerializedProperty p = so.FindProperty(field);
+                            if (p != null && p.propertyType == SerializedPropertyType.String)
+                                added += AddIfNew(order, en, source, p.stringValue, from);
+                        }
+                    }
+                }
+
+                if (wasLoaded == false) EditorSceneManager.CloseScene(scene, true);
+            }
+        }
+        finally
+        {
+            EditorSceneManager.RestoreSceneManagerSetup(setup);
+        }
+        return added;
     }
 
     static string Quote(string s)

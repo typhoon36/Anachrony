@@ -40,6 +40,10 @@ public abstract class ItemData
     // HandOverItem/FindItem 퀘스트가 requireFoundInRaid=true일 때 이 값을 검사한다.
     public bool isFoundInRaid = false;
 
+    // 이번 레이드에 "가지고 들어간" 아이템 표시. ItemData 참조가 복제/복원으로 바뀌어도 따라가도록 플래그로 둔다.
+    // 레이드 성공 후 이 플래그가 켜진 아이템만 isFoundInRaid를 해제한다. (세이브 대상)
+    public bool broughtInRaid = false;
+
     public bool isInsured = false;
     public int insuredTraderId = -1;
 
@@ -151,6 +155,7 @@ public abstract class ItemData
         item.weight = this.weight;
         item.isQuestItem = this.isQuestItem;
         item.isFoundInRaid = this.isFoundInRaid;
+        item.broughtInRaid = this.broughtInRaid;
         item.canDiscardInRaid = this.canDiscardInRaid;
         item.itemNameEng = this.itemNameEng;
         item.hasStorage = this.hasStorage;

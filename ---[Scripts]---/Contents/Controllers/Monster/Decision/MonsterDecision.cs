@@ -14,6 +14,9 @@ namespace Scripts.Contents.Controllers.Monster
         readonly MonsterPerception _perception;
         readonly MonsterHealth _health;
 
+        const float AttackMaxHeightDiff = 1.6f;   // 이보다 층 차이가 나면 공격하지 않는다
+        const float AttackTargetHeight = 1.2f;    // 시야 확인에 쓰는 목표 높이(가슴)
+
         public MonsterDecisionType CurrentDecision { get; set; }
 
         public MonsterDecision(MonsterContext context, MonsterMemory memory, MonsterPerception perception)
@@ -42,8 +45,17 @@ namespace Scripts.Contents.Controllers.Monster
         {
             if (_memory.HasTarget)
             {
-                float dist = Vector3.Distance(_context.Transform.position, _memory.CurrentTarget.position);
-                return dist <= _context.Monster.AttackRange ? MonsterDecisionType.Attack : MonsterDecisionType.Chase;
+                Transform target = _memory.CurrentTarget;
+                Vector3 toTarget = target.position - _context.Transform.position;
+                float dist = toTarget.magnitude;
+
+                // 거리만 보면 벽/바닥 너머의 플레이어에게도 공격/점화를 시작한다.
+                // 같은 층(높이 차 제한) + 사이에 벽(Block)이 없을 때만 공격하고, 아니면 계속 추적한다.
+                bool inRange = dist <= _context.Monster.AttackRange
+                               && Mathf.Abs(toTarget.y) <= AttackMaxHeightDiff
+                               && _perception.HasLineOfSight(target.position + Vector3.up * AttackTargetHeight);
+
+                return inRange ? MonsterDecisionType.Attack : MonsterDecisionType.Chase;
             }
 
             if (MissionManager.Mode == RaidMode.Scav && _stayRoll < Managers.Game.Trader.GetScavStayChance())

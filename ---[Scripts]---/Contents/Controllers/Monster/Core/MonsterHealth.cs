@@ -18,6 +18,28 @@ namespace Scripts.Contents.Controllers.Monster
         [Header("Zombie Corpse")]
         [SerializeField, Min(0f)] float _searchDuration = 4f;
         [SerializeField] float _fallDurationSec = 0.7f;
+        [Tooltip("사망 클립이 끝나기를 기다리는 최대 시간. 넘으면 그 시점의 자세로 고정한다.")]
+        [SerializeField, Min(0.1f)] float _deathClipTimeoutSec = 2.5f;
+        [Tooltip("사망 Trigger를 건 뒤 이 시간 안에 사망 클립이 시작되지 않으면 클립이 없는 것으로 보고 직접 눕힌다.")]
+        [SerializeField, Min(0f)] float _deathClipDetectGraceSec = 0.4f;
+
+        // 시체 안착(SettleCorpse) 상수
+        const float UprightHeightM = 1.0f;       // 메시 세로 길이가 이보다 크면 아직 서 있는 자세로 본다
+        const float GroundClearanceM = 0.02f;    // 바닥에 파묻히지 않게 띄우는 여유
+        const float MaxGroundSnapM = 1.5f;       // 한 번에 보정할 수 있는 최대 높이 (엉뚱한 곳으로 튀는 것 방지)
+        const float GroundRayStartHeightM = 1.0f;
+        const float GroundRayLengthM = 4.0f;
+
+        static readonly int GroundProbeMask = ~((1 << (int)Define.Layer.Monster)
+                                                | (1 << (int)Define.Layer.DeadBody)
+                                                | (1 << (int)Define.Layer.Item)
+                                                | (1 << (int)Define.Layer.Npc)
+                                                | (1 << (int)Define.Layer.UIWorldSpace));
+        static readonly RaycastHit[] s_groundHits = new RaycastHit[8];
+        static readonly List<Vector3> s_vertexBuffer = new List<Vector3>(8192);
+        static Mesh s_bakedMesh;
+
+        MonsterAnimator _deathAnim;
 
         int _currentHp;
         bool _isDead;
@@ -148,7 +170,8 @@ namespace Scripts.Contents.Controllers.Monster
             MonsterController deadController = null;
             if (TryGetComponent(out deadController))
             {
-                deadController.MonsterAnim?.PlayDeath();
+                _deathAnim = deadController.MonsterAnim;
+                _deathAnim?.PlayDeath();
                 deadController.PlayDeathVoice();
                 wasFusing = deadController.WillExplodeOnDeath; // 점화 중 사망 → 폭발
                 deadController.enabled = false;
@@ -224,10 +247,10 @@ namespace Scripts.Contents.Controllers.Monster
                 return;
             }
 
-            // 좀비: 죽는 클립이 없어도 쓰러뜨려서 시체로 고정 
+            // 좀비: 사망 클립이 있으면 그 자세를, 없으면 직접 눕힌 자세를 바닥에 맞춰 고정 (어떤 경우에도 바닥에 눕는다)
             if (_isZombie)
             {
-                StartCoroutine(FallAndFreeze());
+                StartCoroutine(SettleCorpse());
                 RegisterCorpseAndEvictIfNeeded();
                 return;
             }
@@ -253,64 +276,132 @@ namespace Scripts.Contents.Controllers.Monster
         }
 
 
-        // 앞으로 쓰러뜨린 뒤 애니메이터를 멈춰 자세를 고정한다 (사망 클립 불필요).
-        IEnumerator FallAndFreeze()
+        // 사망 클립(Zombie@Death01_A)은 몸을 스스로 눕히므로, 끝난 자세를 그대로 두고 바닥에 맞춘다.
+        // 예전에는 클립과 별개로 루트를 +90° 더 눕혀서, 클립이 눕힌 몸이 다시 세워지며 공중에 떴다.
+        // 사망 클립이 재생되지 않거나(전이 누락) 여전히 서 있으면 루트를 직접 눕힌다.
+        IEnumerator SettleCorpse()
+        {
+            bool clipPlayed = false;
+            float elapsed = 0f;
+
+            while (elapsed < _deathClipTimeoutSec)
+            {
+                float progress = 0f;
+                bool isPlaying = _deathAnim != null && _deathAnim.TryGetDeathClipProgress(out progress);
+
+                if (isPlaying)
+                {
+                    clipPlayed = true;
+                    if (progress >= 1f) break;
+                }
+                else if (clipPlayed || elapsed >= _deathClipDetectGraceSec)
+                {
+                    break;
+                }
+
+                elapsed += Time.deltaTime;
+                yield return null;
+            }
+
+            FreezeAnimators();
+            yield return null; // 멈춘 최종 포즈가 반영되도록 한 프레임 대기
+
+            if (!clipPlayed || IsStillUpright())
+                yield return LieDownProcedurally();
+
+            SnapToGround();
+        }
+
+        void FreezeAnimators()
+        {
+            foreach (Animator anim in GetComponentsInChildren<Animator>())
+                anim.enabled = false;
+        }
+
+        // 서 있는 자세에서 루트를 앞으로 90° 눕힌다. 높이는 이후 SnapToGround가 맞춘다.
+        IEnumerator LieDownProcedurally()
         {
             Quaternion from = transform.rotation;
             Quaternion to = from * Quaternion.Euler(90f, 0f, 0f);
-            Vector3 startPos = transform.position;
-
-            // 앞으로 눕히면 몸의 앞쪽(배) 두께만큼 바닥에 파묻히므로, 그 두께만큼만 올린다 (고정 0.2m는 덩치가 큰 몬스터가 바닥에 파묻힘).
-            Vector3 endPos = startPos + Vector3.up * MeasureFrontThickness();
-
 
             float t = 0f;
             while (t < 1f)
             {
                 t += Time.deltaTime / Mathf.Max(_fallDurationSec, 0.01f);
-                float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t));
-                transform.SetPositionAndRotation(Vector3.Lerp(startPos, endPos, k), Quaternion.Slerp(from, to, k));
+                transform.rotation = Quaternion.Slerp(from, to, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t)));
                 yield return null;
             }
-
-            Animator anim = GetComponentInChildren<Animator>();
-            if (anim != null) anim.enabled = false;
         }
 
-        // 피벗(발) 기준으로 앞으로 눕혔을 때 바닥에 닿는 몸 앞쪽의 두께를 렌더러 범위에서 구한다.
-        // 렌더러가 없거나 값이 비정상이면 기본값을 쓴다.
-        float MeasureFrontThickness()
+        bool IsStillUpright()
         {
-            const float DefaultLift = 0.2f;
-            const float MinLift = 0.05f;
-            const float MaxLift = 0.5f;
+            return TryMeasureVerticalRange(out float lowestY, out float highestY)
+                   && highestY - lowestY > UprightHeightM;
+        }
 
-            bool hasBounds = false;
-            Bounds bounds = default;
+        // 메시의 가장 낮은 점이 바닥에 닿도록 루트를 위/아래로 옮긴다.
+        void SnapToGround()
+        {
+            if (!TryMeasureVerticalRange(out float lowestY, out _)) return;
+            if (!TryFindGroundY(out float groundY)) return;
 
-            foreach (Renderer r in GetComponentsInChildren<Renderer>())
+            float lift = Mathf.Clamp(groundY - lowestY + GroundClearanceM, -MaxGroundSnapM, MaxGroundSnapM);
+            transform.position += Vector3.up * lift;
+        }
+
+        // 현재 포즈 기준 스킨 메시 정점의 월드 Y 최저/최고. (Renderer.bounds는 리깅 기준 고정 영역이라 포즈를 반영하지 않는다)
+        // 몬스터 스케일이 (1,1,1)임을 전제로 한다.
+        bool TryMeasureVerticalRange(out float lowestY, out float highestY)
+        {
+            lowestY = float.MaxValue;
+            highestY = float.MinValue;
+
+            if (s_bakedMesh == null) s_bakedMesh = new Mesh();
+
+            foreach (SkinnedMeshRenderer smr in GetComponentsInChildren<SkinnedMeshRenderer>())
             {
-                // 이펙트 렌더러는 몸 두께와 무관하므로 제외
-                if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
+                if (!smr.enabled || smr.sharedMesh == null) continue;
 
-                if (!hasBounds) { bounds = r.bounds; hasBounds = true; }
-                else bounds.Encapsulate(r.bounds);
+                smr.BakeMesh(s_bakedMesh);
+                s_bakedMesh.GetVertices(s_vertexBuffer);
+
+                Matrix4x4 toWorld = smr.transform.localToWorldMatrix;
+                for (int i = 0; i < s_vertexBuffer.Count; i++)
+                {
+                    float y = toWorld.MultiplyPoint3x4(s_vertexBuffer[i]).y;
+                    if (y < lowestY) lowestY = y;
+                    if (y > highestY) highestY = y;
+                }
             }
 
-            if (!hasBounds) return DefaultLift;
+            return lowestY <= highestY;
+        }
 
-            // 몬스터 정면(forward) 방향으로 피벗에서 가장 멀리 나온 거리 = 눕혔을 때 바닥을 향하는 두께
-            Vector3 forward = transform.forward;
-            float front = float.MinValue;
-            for (int x = -1; x <= 1; x += 2)
-                for (int y = -1; y <= 1; y += 2)
-                    for (int z = -1; z <= 1; z += 2)
-                    {
-                        Vector3 corner = bounds.center + Vector3.Scale(bounds.extents, new Vector3(x, y, z));
-                        front = Mathf.Max(front, Vector3.Dot(corner - transform.position, forward));
-                    }
+        // 루트 위쪽에서 아래로 쏴서 가장 가까운 바닥을 찾는다. 자기 자신/플레이어/아이템/다른 몬스터는 무시.
+        bool TryFindGroundY(out float groundY)
+        {
+            groundY = 0f;
 
-            return Mathf.Clamp(front, MinLift, MaxLift);
+            Vector3 origin = transform.position + Vector3.up * GroundRayStartHeightM;
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, s_groundHits, GroundRayLengthM,
+                                                GroundProbeMask, QueryTriggerInteraction.Ignore);
+
+            float nearest = float.MaxValue;
+            bool found = false;
+
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = s_groundHits[i];
+                if (hit.collider.transform.IsChildOf(transform)) continue;
+                if (hit.collider.GetComponentInParent<CharacterController>() != null) continue;
+                if (hit.distance >= nearest) continue;
+
+                nearest = hit.distance;
+                groundY = hit.point.y;
+                found = true;
+            }
+
+            return found;
         }
 
         // 시체 등록 + 초과 시 가장 오래된 시체 정리.
@@ -374,20 +465,32 @@ namespace Scripts.Contents.Controllers.Monster
 
         /// 드롭 아이템을 처음 확인할 때 한 번만 굴린다.
         /// MonsterStat.DropItemId가 가리키는 DropItem 시트 테이블 결과를 리스트로 만든다.
-        /// 무기를 떨어뜨리려면 DropItem 시트에 무기 ID(WeaponItemData)를 넣으면 같은 경로로 나온다.
         void GenerateLootIfNeeded()
         {
             if (_isLootGenerated) return;
             _isLootGenerated = true;
             _lootItems = new List<ItemData>();
 
-            if (!TryGetComponent(out MonsterStat stat)) return;
+            if (!TryGetComponent(out MonsterStat stat))
+            {
+                Debug.LogWarning($"[MonsterLoot] {name}: MonsterStat 컴포넌트가 없어 드롭을 굴리지 못했습니다.");
+                return;
+            }
+
+            // 시체가 비는 원인 진단: DropItemId가 0이거나 DropItem 시트에 해당 테이블이 없으면 여기서 바로 보인다.
+            if (!Managers.Data.TryGetDropTable(stat.DropItemId, out _))
+                Debug.LogWarning($"[MonsterLoot] {name}: DropItem 시트에 테이블 {stat.DropItemId}가 없습니다. " +
+                                 "(MonsterData의 DropItemNumber 열 / DropItem 시트의 DropTableId 확인)");
 
             foreach (var drop in Managers.Data.RollDrop(stat.DropItemId))
             {
                 ItemData item = Managers.Data.CallItem(drop.itemId);
 
-                if (item.IsNull() == true) continue;
+                if (item.IsNull() == true)
+                {
+                    Debug.LogWarning($"[MonsterLoot] 드롭 아이템 {drop.itemId}가 아이템 테이블에 없어 건너뜁니다.");
+                    continue;
+                }
 
                 item.itemCount = drop.count;
                 _lootItems.Add(item);

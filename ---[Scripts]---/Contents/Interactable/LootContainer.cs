@@ -14,6 +14,9 @@ public class LootContainer
     public int Cols; // 그리드 가로 칸 수
     public int Rows; // 그리드 세로 칸 수
 
+    // 한 번 수색을 마친 컨테이너인지 여부. 패널을 닫았다 다시 열어도(Release -> Setup) 덮개 없이 바로 열리게 한다.
+    public bool IsSearched;
+
     public LootContainer(string name, float searchDuration, List<ItemData> items, ArmorItemData sourceArmor = null, int cols = 4, int rows = 4)
     {
         Name = name;

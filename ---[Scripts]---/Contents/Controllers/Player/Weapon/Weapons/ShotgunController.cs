@@ -66,16 +66,19 @@ namespace Scripts.Contents.Controllers.Player.Weapon
             if (tubeMagazine == null) return;
 
             int need = tubeMagazine.capacity - tubeMagazine.currentAmmoCount;
+            int loaded = 0;
             if (need > 0)
             {
-                Managers.Game.LoadMagazine(tubeMagazine, tubeMagazine.caliber, need);
+                loaded = Managers.Game.LoadMagazine(tubeMagazine, tubeMagazine.caliber, need);
             }
 
             ChamberNextRound();
 
-            bool isFull = tubeMagazine.IsFull;
-            PlayCharacterWeaponAnimation(isFull ? FpsUtil.anim_ReloadEnd._hash : FpsUtil.anim_ReloadLoop._hash);
-            PlaySound(isFull ? tacWeaponSettings.reloadEndSound : tacWeaponSettings.reloadLoopSound);
+            // 가득 찼거나, 이번에 한 발도 못 넣었거나, 인벤토리에 더 넣을 탄이 없으면 루프를 끝낸다.
+            // (이전엔 '가득 참'만 검사해서 탄이 없으면 Reload_Loop가 무한 반복됐다)
+            bool isDone = tubeMagazine.IsFull || loaded <= 0 || !Managers.Game.HasAmmo(tubeMagazine.caliber);
+            PlayCharacterWeaponAnimation(isDone ? FpsUtil.anim_ReloadEnd._hash : FpsUtil.anim_ReloadLoop._hash);
+            PlaySound(isDone ? tacWeaponSettings.reloadEndSound : tacWeaponSettings.reloadLoopSound);
 
             _isJammed = false; // 방어적 해제 (base ReloadWeapon()과 동일한 관례)
         }

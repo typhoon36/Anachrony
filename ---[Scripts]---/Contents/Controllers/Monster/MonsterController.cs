@@ -54,6 +54,11 @@ namespace Scripts.Contents.Controllers.Monster
             _health = GetComponent<MonsterHealth>();
 
             Animator animator = GetComponentInChildren<Animator>();
+
+            // 이동은 NavMeshAgent가 담당한다. 프리팹의 Apply Root Motion이 켜져 있으면 클립의 루트 이동과
+            // 에이전트 이동이 겹칠 수 있어, 코드에서도 확실히 꺼 둔다.
+            if (animator != null) animator.applyRootMotion = false;
+
             MonsterAnim = new MonsterAnimator(animator);
 
             // MonsterStat은 [DefaultExecutionOrder(-100)]이라 이미 시트 값이 적용된 상태.

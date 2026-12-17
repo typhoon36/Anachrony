@@ -273,6 +273,7 @@ public class UI_SettingPopup : UI_Popup
 
         _resolutionDropdown.ClearOptions();
         _resolutionDropdown.AddOptions(options);
+        DropdownUtil.FitTemplate(_resolutionDropdown);
     }
     void BuildLanguageOptions()
     {
@@ -280,6 +281,7 @@ public class UI_SettingPopup : UI_Popup
 
         _languageDropdown.ClearOptions();
         _languageDropdown.AddOptions(new List<string> { "한국어", "English" });
+        DropdownUtil.FitTemplate(_languageDropdown);
     }
 
     // 표시 여부 드롭다운 옵션: 0 = 항상 보이기, 1 = 숨기기
@@ -300,6 +302,7 @@ public class UI_SettingPopup : UI_Popup
 
         dropdown.ClearOptions();
         dropdown.AddOptions(new List<string> { Loc.Get("항상 보이기"), Loc.Get("숨기기") });
+        DropdownUtil.FitTemplate(dropdown);
         dropdown.SetValueWithoutNotify(ToVisibilityIndex(visible));
     }
 
@@ -321,6 +324,7 @@ public class UI_SettingPopup : UI_Popup
 
         _qualityDropdown.ClearOptions();
         _qualityDropdown.AddOptions(new List<string>(QualitySettings.names));
+        DropdownUtil.FitTemplate(_qualityDropdown);
     }
 
     /// <summary>

@@ -20,10 +20,18 @@ namespace Scripts.Contents.Controllers.Monster
         [SerializeField] int _blastPenetration = 40;
         [SerializeField] float _blastNoiseRadius = 40f;
         [SerializeField] GameObject _blastVfxPrefab;
+        [SerializeField, Min(0.1f)] float _blastVfxScale = 1f;      // 이펙트가 작게 보이면 키운다. (반경 5m면 2~3 권장)
         [SerializeField, Min(0.5f)] float _blastVfxLifetime = 5f;   // 폭발 이펙트를 남겨 둘 시간(초). 지나면 파괴한다.
         [SerializeField] LayerMask _hitMask = ~0;
         [SerializeField] float _concussionMaxSec = 8f;  // 폭발 중심
         [SerializeField] float _concussionMinSec = 2f;  // 반경 끝
+
+        [Header("Fuse Telegraph (전조)")]
+        [SerializeField] float _minFuseSec = 1.8f;                       // 프리팹의 _fuseSec가 이보다 짧아도 이 값 이상으로 보장
+        [SerializeField] Color _warnColor = new Color(1f, 0.1f, 0.05f);  // 점화 중 깜빡이는 색
+        [SerializeField] float _blinkStartHz = 3f;                       // 점화 직후 깜빡임 횟수/초
+        [SerializeField] float _blinkEndHz = 14f;                        // 폭발 직전 깜빡임 횟수/초
+        [SerializeField] string _fuseLoopSfx = "Sounds/SFX/Zombie_Fuse"; // 없으면 소리 없이 깜빡임만 (Resources/Sounds/SFX/Zombie_Fuse 추가 시 재생)
 
         static readonly (Define.BodyPart part, float share)[] BlastParts =
         {
@@ -33,7 +41,16 @@ namespace Scripts.Contents.Controllers.Monster
         };
 
         float _fuseEndTime;
+        float _fuseStartTime;
         bool _exploded;
+
+        static readonly int BaseColorId = Shader.PropertyToID("_BaseColor"); // URP
+        static readonly int ColorId = Shader.PropertyToID("_Color");         // Built-in
+        static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
+
+        Renderer[] _renderers;
+        MaterialPropertyBlock _mpb;
+        AudioSource _fuseAudio;
 
         public bool FuseActive => _fuseEndTime > 0f && !_exploded;
         public override float AttackRange => _triggerRange;
@@ -59,6 +76,7 @@ namespace Scripts.Contents.Controllers.Monster
             StopAgent();
 
             if (Time.time >= _fuseEndTime) Explode();
+            else UpdateTelegraph();
 
             return true;
         }
@@ -74,14 +92,56 @@ namespace Scripts.Contents.Controllers.Monster
         void StartFuse()
         {
             if (FuseActive || _exploded) return;
-            _fuseEndTime = Time.time + _fuseSec;
+            _fuseStartTime = Time.time;
+            _fuseEndTime = Time.time + Mathf.Max(_fuseSec, _minFuseSec);
 
             StopAgent();
+            StartTelegraph();
             MonsterAnim.PlayAttack();
             Context.Voice.OnSpotted();
 
             //주위 몬스터들에게 알려줌
             NoiseAlertSystem.Emit(transform.position, 15f);
+        }
+
+        void StartTelegraph()
+        {
+            _renderers = GetComponentsInChildren<Renderer>();
+            _mpb = new MaterialPropertyBlock();
+
+            AudioClip clip = Managers.Resource.Load<AudioClip>(_fuseLoopSfx);
+            if (clip == null) return;   // 효과음 파일이 없으면 깜빡임만
+
+            _fuseAudio = gameObject.AddComponent<AudioSource>();
+            _fuseAudio.clip = clip;
+            _fuseAudio.loop = true;
+            _fuseAudio.spatialBlend = 1f;
+            _fuseAudio.minDistance = 2f;
+            _fuseAudio.maxDistance = 25f;
+            _fuseAudio.rolloffMode = AudioRolloffMode.Linear;
+            _fuseAudio.Play();
+        }
+
+        // 남은 시간이 줄수록 빨리 깜빡이고 소리 피치도 올라간다.
+        void UpdateTelegraph()
+        {
+            if (_renderers == null) return;
+
+            float t = Mathf.InverseLerp(_fuseStartTime, _fuseEndTime, Time.time);
+            float hz = Mathf.Lerp(_blinkStartHz, _blinkEndHz, t * t);
+            float on = Mathf.Sin((Time.time - _fuseStartTime) * hz * Mathf.PI * 2f) > 0f ? 1f : 0f;
+
+            Color tint = Color.Lerp(Color.white, _warnColor, on);
+            _mpb.SetColor(BaseColorId, tint);
+            _mpb.SetColor(ColorId, tint);
+            _mpb.SetColor(EmissionId, _warnColor * (on * 2f));
+
+            foreach (Renderer r in _renderers)
+            {
+                if (r != null) r.SetPropertyBlock(_mpb);
+            }
+
+            if (_fuseAudio != null) _fuseAudio.pitch = Mathf.Lerp(1f, 1.8f, t);
         }
 
         /// <summary>
@@ -104,6 +164,8 @@ namespace Scripts.Contents.Controllers.Monster
             if (_blastVfxPrefab != null)
             {
                 GameObject vfx = Instantiate(_blastVfxPrefab, center, Quaternion.identity);
+                vfx.transform.localScale *= _blastVfxScale;
+                foreach (ParticleSystem ps in vfx.GetComponentsInChildren<ParticleSystem>(true)) ps.Play(true);
                 Destroy(vfx, _blastVfxLifetime);   // 정리하지 않으면 폭발할 때마다 씬에 계속 쌓인다
             }
 
@@ -117,7 +179,9 @@ namespace Scripts.Contents.Controllers.Monster
                 Vector3 chest = coll.transform.root.position + Vector3.up * 1.2f;
                 float dist = Vector3.Distance(center, chest);
                 if (dist > _blastRadius) continue;
-                if (Physics.Linecast(center, chest, blockMask)) continue;
+                // 가슴과 머리 중 하나라도 벽에 안 가려져야 피해를 준다. (가슴 한 점만 보면 모서리/문틀을 뚫는다)
+                Vector3 head = chest + Vector3.up * 0.4f;
+                if (Physics.Linecast(center, chest, blockMask) && Physics.Linecast(center, head, blockMask)) continue;
 
                 float k = 1f - Mathf.Clamp01(dist / _blastRadius);
                 float total = Mathf.Lerp(_blastDamageMin, _blastDamageMax, k);

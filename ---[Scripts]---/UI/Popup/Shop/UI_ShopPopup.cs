@@ -15,7 +15,7 @@ using UnityEngine.UI;
  *   UI_ShopPopup.Header.cs     : 상단 상인 탭, 보유 금액, 우호도 패널
  *   UI_ShopPopup.BuyList.cs    : 좌측 구매 목록, 카테고리 필터, 새로고침
  *   UI_ShopPopup.Buy.cs        : 구매 흐름 (선택, 수량, 결제, 지급)
- *   UI_ShopPopup.Sell.cs       : 판매 흐름 (대기열, 합계, 정산)
+ *   UI_ShopPopup.Sell.cs       : 판매 흐름 (판매대 그리드, 합계, 정산)
  *   UI_ShopPopup.StashGrid.cs  : 우측 플레이어 스태시 그리드 등록/해제
  */
 public partial class UI_ShopPopup : UI_Popup
@@ -33,7 +33,7 @@ public partial class UI_ShopPopup : UI_Popup
 
         // Middle Panel
         ToSellPanel,
-        ToSellContent,
+        SellGrid,   // 판매대 그리드(UI_GridContainer). 스태시에서 드래그해 올려 두면 "팔 물건"이 칸을 차지한 채 보인다.
 
         // Right Panel (플레이어 스태시)
         PlayerStashGrid,
@@ -116,9 +116,7 @@ public partial class UI_ShopPopup : UI_Popup
     Define.Currency _lastBuyCurrency;
     bool _hasLastBuyTotal;
 
-    // 판매 관련
-    List<UI_GridItem> _sellStaging = new List<UI_GridItem>();
-    Dictionary<UI_GridItem, GameObject> _sellChipByGridItem = new Dictionary<UI_GridItem, GameObject>();
+    // 판매 관련 (판매대 그리드는 UI_ShopPopup.Sell.cs의 _sellGrid)
 
     public override bool Init()
     {
@@ -133,6 +131,9 @@ public partial class UI_ShopPopup : UI_Popup
         BindObject(typeof(InputField));
         BindText(typeof(Texts));
         BindImage(typeof(Images));
+
+        // 판매대 그리드 연결 (바인딩 직후, ToSellPanel을 끄기 전에)
+        SetupSellGrid();
 
         // UI 이벤트 핸들러 등록
         SetEventHandler();
@@ -252,7 +253,7 @@ public partial class UI_ShopPopup : UI_Popup
         if (isBuying)
         {
             // 판매 모드에서 돌아왔을 때 거래 버튼 문구가 "판매"로 남지 않도록 되돌린다.
-            SetText(Texts.DealButtonText, "구매");
+            SetText(Texts.DealButtonText, Loc.Get("구매"));
             ShowLastBuyTotal();   // 판매 합계/상인 전환으로 0이 되지 않도록 마지막 구매 합계를 복원
         }
         else
@@ -265,7 +266,7 @@ public partial class UI_ShopPopup : UI_Popup
     {
         UnityEngine.UI.Button dealButton = GetObject(typeof(Button), (int)Button.DealButton)?.GetComponent<UnityEngine.UI.Button>();
         if (dealButton != null)
-            dealButton.interactable = _isBuying || _sellStaging.Count > 0;
+            dealButton.interactable = _isBuying || HasSellItems;
     }
     #endregion
 
@@ -307,7 +308,8 @@ public partial class UI_ShopPopup : UI_Popup
         // CurrentTrader는 유지 — 같은 트레이더 세션이 Quest 탭으로 이어지는 것이므로 초기화하면 안 됨
     }
 
-    void OnClickClearTable(PointerEventData eventData) => ClearSellStaging();
+    // "테이블 비우기": 판매대에 올려 둔 아이템을 스태시로 되돌린다.
+    void OnClickClearTable(PointerEventData eventData) => ReturnSellItemsToStash();
 
     /// <summary>
     /// UI 이벤트 핸들러 등록

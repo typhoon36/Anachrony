@@ -286,10 +286,28 @@ public class GameData
     // 스캐브런 재입장 쿨다운 종료 시각(Ticks). 0이면 즉시 가능.
     public long ScavCooldownEndTicks = 0;
 
+    // 상인별 재고 새로고침 상태: 다음 갱신 시각(UTC Ticks) + 남은 재고 + Fence 진열 + 누적 구매 횟수.
+    // 시각을 "절대 시각"으로 저장하므로 게임을 꺼 둔 시간도 흐른 것으로 계산된다. (TraderService.ExportRestockState / ImportRestockState)
+    // 구버전 세이브엔 없어도 빈 목록으로 시작한다.
+    public List<TraderRestockSave> TraderRestockData = new List<TraderRestockSave>();
+
     // 스캐브 카르마(Fence 평판). -1(최악) ~ +1(최고), 0이 중립 시작값.
     // 스캐브로 PMC를 죽이거나 PMC로 스캐브(민간인)를 죽이면 하락, 스캐브런 추출 성공 시 소폭 회복.
     // ScavService의 로드아웃 품질/쿨다운 계산에 사용된다.
     public float FenceReputation = 0f;
+}
+
+/// <summary>
+/// 상인 1명의 재고 새로고침 저장 묶음. JsonUtility는 Dictionary를 못 쓰므로 DataDictionary 리스트로 담는다.
+/// </summary>
+[Serializable]
+public class TraderRestockSave
+{
+    public int traderId;
+    public long nextRestockUtcTicks;                                                      // 0이면 일정 없음(다음에 새로 잡는다)
+    public List<DataDictionary<int, int>> stocks = new List<DataDictionary<int, int>>();      // itemId -> 남은 재고
+    public List<DataDictionary<int, int>> purchases = new List<DataDictionary<int, int>>();   // itemId -> 누적 구매 횟수
+    public List<TraderService.FenceOffer> fenceOffers = new List<TraderService.FenceOffer>(); // Fence 진열 목록
 }
 
 /// <summary>

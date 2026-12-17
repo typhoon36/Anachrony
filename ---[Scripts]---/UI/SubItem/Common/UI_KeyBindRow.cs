@@ -57,7 +57,7 @@ namespace Scripts.UI.SubItem
         void OnClickRebind()
         {
             var text = GetObject((int)Gameobjects.BindingText).GetComponent<TextMeshProUGUI>();
-            text.text = "키 입력 대기중...";
+            text.text = Loc.Get("키 입력 대기중...");
 
             _keyBinding.StartRebind(
                 _action,

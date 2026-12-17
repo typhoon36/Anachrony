@@ -39,10 +39,80 @@ public class UI_BodyPartStatus : MonoBehaviour
     const float HealthyRatio = 0.66f;
     const float DamagedRatio = 0.33f;
 
-    public Define.BodyPart Part => _part;
+    public Define.BodyPart Part
+    {
+        get { AutoBind(); return _part; }
+    }
+
+    bool _bound;
+
+    // 프리팹에서 필드가 연결되지 않은 채(_part가 전부 Head=0) 복제된 경우를 위해,
+    // 오브젝트/자식 이름으로 자동 연결한다. (오브젝트 이름 = BodyPart 이름: Head, LeftArm ...)
+    // 이미 인스펙터에 연결된 값은 덮어쓰지 않는다.
+    void AutoBind()
+    {
+        if (_bound) return;
+        _bound = true;
+
+        if (System.Enum.TryParse(gameObject.name, out Define.BodyPart parsed) && parsed != Define.BodyPart.MaxCount)
+            _part = parsed;
+
+        if (_nameText == null) _nameText = FindChild<TextMeshProUGUI>("PartNameText");
+        if (_hpText == null) _hpText = FindChild<TextMeshProUGUI>("HpText");
+        if (_hpFill == null) _hpFill = FindChild<Image>("FillBar");
+        if (_lightBleedIcon == null) _lightBleedIcon = FindChildObject("LightBleed");
+        if (_heavyBleedIcon == null) _heavyBleedIcon = FindChildObject("HeavyBleed");
+        if (_fractureIcon == null) _fractureIcon = FindChildObject("Fracture");
+        if (_lethalIcon == null) _lethalIcon = FindChildObject("LethalIcon");
+
+        AttachHover(_lightBleedIcon, "약한 출혈");
+        AttachHover(_heavyBleedIcon, "과출혈");
+        AttachHover(_fractureIcon, "골절");
+        AttachHover(_lethalIcon, "심각한 부상");
+
+        // 체력 막대는 Filled여야 fillAmount가 먹는다.
+        if (_hpFill != null && _hpFill.type != Image.Type.Filled)
+        {
+            _hpFill.type = Image.Type.Filled;
+            _hpFill.fillMethod = Image.FillMethod.Horizontal;
+            _hpFill.fillOrigin = 0;
+        }
+    }
+
+    // 상태 아이콘에 커서를 올리면 기존 아이템 툴팁을 재사용해 어떤 상태인지 보여준다.
+    void AttachHover(GameObject icon, string stateName)
+    {
+        UI_TooltipHover hover = UI_TooltipHover.Attach(icon);
+        if (hover != null) hover.Set(stateName, AfterRaidTreatmentService.GetPartName(_part));
+    }
+
+    GameObject FindChildObject(string childName)
+    {
+        Transform t = FindDeep(transform, childName);
+        return t != null ? t.gameObject : null;
+    }
+
+    T FindChild<T>(string childName) where T : Component
+    {
+        Transform t = FindDeep(transform, childName);
+        return t != null ? t.GetComponent<T>() : null;
+    }
+
+    static Transform FindDeep(Transform root, string childName)
+    {
+        foreach (Transform child in root)
+        {
+            if (child.name == childName) return child;
+            Transform found = FindDeep(child, childName);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
 
     public void Refresh(BodyPartHealth bp)
     {
+        AutoBind();
         if (bp == null) return;
 
         bool isDestroyed = bp.IsDestroyed;

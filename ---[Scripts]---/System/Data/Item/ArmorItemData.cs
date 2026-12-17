@@ -95,10 +95,264 @@ public class ArmorItemData : EquipmentData, IRepairable
     public int containerCols = 0;
     public int containerRows = 0;
 
+    // 블록 레이아웃. 
+    public string containerLayout = "";
+
+    public List<RectInt> ParseLayout()
+    {
+        string layout = containerLayout;
+
+        // 복제본/예전 세이브는 레이아웃 문자열이 비어 있을 수 있으므로 원본(시트) 데이터에서 다시 찾는다.
+        if (string.IsNullOrWhiteSpace(layout)
+            && Managers.Data.Item.TryGetValue(id, out ItemData master)
+            && master is ArmorItemData masterArmor)
+        {
+            layout = masterArmor.containerLayout;
+        }
+
+        if (string.IsNullOrWhiteSpace(layout)) return null;
+
+        List<RectInt> list = new List<RectInt>();
+        foreach (string token in layout.Split(';'))
+        {
+            string[] p = token.Split(',');
+            if (p.Length != 4) continue;
+            if (int.TryParse(p[0].Trim(), out int x) && int.TryParse(p[1].Trim(), out int y) &&
+                int.TryParse(p[2].Trim(), out int w) && int.TryParse(p[3].Trim(), out int h) && w > 0 && h > 0)
+                list.Add(new RectInt(x, y, w, h));
+        }
+        return list.Count > 0 ? list : null;
+    }
+
     // 데이터에 값이 없을 때 쓰는 기본 용량 (UI_InvenPopup, InventoryService 공용 - 여기 한 곳에서만 관리)
     public const int DefaultRigCols = 4, DefaultRigRows = 2;
     public const int DefaultBackpackCols = 10, DefaultBackpackRows = 9;
     public const int DefaultSecureContainerCols = 2, DefaultSecureContainerRows = 2; // 기존 고정 파우치(2x2)와 동일한 기본값 유지
+
+    // ── 컨테이너 내용물 ───────────────────────────────────────────────────────
+    // 장착하지 않은 조끼/배낭/파우치도 아이템을 품을 수 있게 하는 저장소 (타르코프 방식).
+    // 장착 중에는 인벤토리 그리드가 실제 저장소이므로 이 목록은 비어 있고,
+    // 장착 해제/더블클릭 창에서만 채워진다. JsonUtility는 다형성/재귀를 못 쓰므로 구체 타입별 리스트 사용.
+    // 중첩 가방은 armorJson(문자열) 안에 가방의 JSON을 다시 담는 방식으로 직렬화한다.
+    [Serializable]
+    public class ContainerContents : ISerializationCallbackReceiver
+    {
+        public List<UseItemData> use = new List<UseItemData>();
+        public List<WeaponItemData> weapon = new List<WeaponItemData>();
+        public List<AmmoItemData> ammo = new List<AmmoItemData>();
+        public List<MagazineItemData> magazine = new List<MagazineItemData>();
+        public List<KeyItemData> key = new List<KeyItemData>();
+        public List<JunkItemData> junk = new List<JunkItemData>();
+
+        // 방어구 전체(헬멧/방탄복 등 + 가방·리그·파우치 같은 중첩 가방). 중첩 가방은 내용물도 함께 따라간다.
+        // List<ArmorItemData>를 그대로 직렬화하면 ArmorItemData -> ContainerContents -> ArmorItemData 타입 순환이 생겨
+        // "Serialization depth limit 10 exceeded"가 나므로, 런타임 목록은 직렬화에서 빼고 JSON 문자열로만 저장한다.
+        [NonSerialized] public List<ArmorItemData> armor = new List<ArmorItemData>();
+        [SerializeField] List<string> armorJson = new List<string>();
+
+        public void OnBeforeSerialize()
+        {
+            if (armorJson == null) armorJson = new List<string>();
+            armorJson.Clear();
+            if (armor == null) return;
+
+            foreach (ArmorItemData a in armor)
+                if (a != null) armorJson.Add(JsonUtility.ToJson(a));
+        }
+
+        public void OnAfterDeserialize()
+        {
+            armor = new List<ArmorItemData>();
+            if (armorJson == null) return;
+
+            foreach (string json in armorJson)
+            {
+                if (string.IsNullOrEmpty(json)) continue;
+                ArmorItemData a = JsonUtility.FromJson<ArmorItemData>(json);
+                if (a != null) armor.Add(a);
+            }
+        }
+
+        public int Count => use.Count + weapon.Count + ammo.Count + magazine.Count + key.Count + junk.Count + (armor?.Count ?? 0);
+
+        public static bool CanStore(ItemData item)
+            => item is UseItemData || item is WeaponItemData || item is AmmoItemData
+            || item is MagazineItemData || item is KeyItemData || item is JunkItemData
+            || item is ArmorItemData;
+
+        /// <summary>
+        /// owner 가방에 item을 넣을 수 있는지. 자기 자신이나, 자기 내용물 안에 owner가 들어 있는 가방(순환)은 막는다.
+        /// </summary>
+        public static bool CanStoreInto(ArmorItemData owner, ItemData item)
+        {
+            if (!CanStore(item)) return false;
+            if (item is ArmorItemData bag && owner != null && (bag == owner || bag.ContainsBag(owner))) return false;
+            return true;
+        }
+
+        public bool Add(ItemData item)
+        {
+            if (item is UseItemData u) use.Add(u);
+            else if (item is WeaponItemData w) weapon.Add(w);
+            else if (item is AmmoItemData a) ammo.Add(a);
+            else if (item is MagazineItemData m) magazine.Add(m);
+            else if (item is KeyItemData k) key.Add(k);
+            else if (item is JunkItemData j) junk.Add(j);
+            else if (item is ArmorItemData ar) (armor ??= new List<ArmorItemData>()).Add(ar);
+            else return false;
+            return true;
+        }
+
+        public void Clear()
+        {
+            use.Clear(); weapon.Clear(); ammo.Clear(); magazine.Clear(); key.Clear(); junk.Clear(); armor?.Clear();
+        }
+
+        public List<ItemData> ToList()
+        {
+            List<ItemData> list = new List<ItemData>(Count);
+            list.AddRange(use); list.AddRange(weapon); list.AddRange(ammo);
+            list.AddRange(magazine); list.AddRange(key); list.AddRange(junk); if (armor != null) list.AddRange(armor);
+            return list;
+        }
+
+        public ContainerContents DeepClone()
+        {
+            ContainerContents copy = new ContainerContents();
+            foreach (ItemData item in ToList())
+            {
+                ItemData c = item.ItemClone();
+                if (c == null) continue;
+                c.itemCount = item.itemCount;
+                c.isFoundInRaid = item.isFoundInRaid;
+                c.isInsured = item.isInsured;
+                c.gridPlaced = item.gridPlaced; c.gridCol = item.gridCol;
+                c.gridRow = item.gridRow; c.gridRotated = item.gridRotated;
+                copy.Add(c);
+            }
+            return copy;
+        }
+    }
+
+    public ContainerContents contents = new ContainerContents();
+    public ContainerContents Contents => contents ??= new ContainerContents();
+
+    /// <summary>
+    /// 이 장비가 수납 공간을 가지면 true. 데이터에 크기가 없으면 타입별 기본 용량을 쓴다.
+    /// (일반 방탄복/헬멧 등은 false → 더블클릭 창이 열리지 않는다)
+    /// </summary>
+    public bool TryGetContainerSize(out int cols, out int rows)
+    {
+        cols = containerCols;
+        rows = containerRows;
+        if (cols > 0 && rows > 0) return true;
+
+        switch (armorType)
+        {
+            case Define.ArmorType.Vest: cols = DefaultRigCols; rows = DefaultRigRows; return true;
+            case Define.ArmorType.Backpack: cols = DefaultBackpackCols; rows = DefaultBackpackRows; return true;
+            case Define.ArmorType.SecureContainer: cols = DefaultSecureContainerCols; rows = DefaultSecureContainerRows; return true;
+        }
+        cols = rows = 0;
+        return false;
+    }
+
+    /// <summary>수납 공간(조끼/배낭/파우치)을 가진 장비인지.</summary>
+    public bool HasContainer => TryGetContainerSize(out _, out _);
+
+    /// <summary>
+    /// 장착하지 않은 상태(contents 저장)에서 item이 들어갈 빈 자리를 찾는다.
+    /// 블록 레이아웃과 이미 들어 있는 아이템의 배치(gridCol/gridRow/gridRotated)를 그대로 반영한다.
+    /// </summary>
+    public bool TryFindContentsSpace(ItemData item, out int col, out int row, out bool rotated)
+    {
+        col = row = 0; rotated = false;
+        if (item == null || item == this || item.isQuestItem) return false;
+        if (!ContainerContents.CanStoreInto(this, item)) return false;
+        if (!TryGetContainerSize(out int cols, out int rows)) return false;
+
+        // 칸별 블록 번호 (-1 = 사용 불가). 레이아웃이 없으면 전체가 하나의 블록.
+        int[,] block = new int[cols, rows];
+        List<RectInt> layout = ParseLayout();
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+                block[c, r] = layout == null ? 0 : -1;
+
+        if (layout != null)
+        {
+            for (int i = 0; i < layout.Count; i++)
+            {
+                RectInt rect = layout[i];
+                for (int r = rect.y; r < rect.y + rect.height && r < rows; r++)
+                    for (int c = rect.x; c < rect.x + rect.width && c < cols; c++)
+                        if (c >= 0 && r >= 0) block[c, r] = i;
+            }
+        }
+
+        // 이미 들어 있는 아이템이 차지한 칸
+        bool[,] occupied = new bool[cols, rows];
+        foreach (ItemData stored in Contents.ToList())
+        {
+            if (stored == null || !stored.gridPlaced) continue;
+            int sw = stored.gridRotated ? stored.gridHeight : stored.gridWidth;
+            int sh = stored.gridRotated ? stored.gridWidth : stored.gridHeight;
+            for (int r = stored.gridRow; r < stored.gridRow + sh && r < rows; r++)
+                for (int c = stored.gridCol; c < stored.gridCol + sw && c < cols; c++)
+                    if (c >= 0 && r >= 0) occupied[c, r] = true;
+        }
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool rot = pass == 1;
+            if (rot && item.gridWidth == item.gridHeight) break;
+            int w = rot ? item.gridHeight : item.gridWidth;
+            int h = rot ? item.gridWidth : item.gridHeight;
+
+            for (int r = 0; r <= rows - h; r++)
+                for (int c = 0; c <= cols - w; c++)
+                {
+                    int id = block[c, r];
+                    if (id < 0) continue;
+
+                    bool fits = true;
+                    for (int rr = r; rr < r + h && fits; rr++)
+                        for (int cc = c; cc < c + w; cc++)
+                            if (block[cc, rr] != id || occupied[cc, rr]) { fits = false; break; }
+
+                    if (!fits) continue;
+                    col = c; row = r; rotated = rot;
+                    return true;
+                }
+        }
+        return false;
+    }
+
+    /// <summary>이 가방의 내용물(중첩 포함) 안에 target 가방이 들어 있는지.</summary>
+    public bool ContainsBag(ArmorItemData target)
+    {
+        if (target == null || contents?.armor == null) return false;
+
+        foreach (ArmorItemData inner in contents.armor)
+        {
+            if (inner == null) continue;
+            if (inner == target || inner.ContainsBag(target)) return true;
+        }
+        return false;
+    }
+
+    public bool CanReceive(ItemData item) => TryFindContentsSpace(item, out _, out _, out _);
+
+    /// <summary>contents에 직접 넣는다(창이 닫혀 있을 때). 자리가 없으면 false.</summary>
+    public bool StoreInContents(ItemData item)
+    {
+        if (!TryFindContentsSpace(item, out int col, out int row, out bool rotated)) return false;
+
+        item.gridPlaced = true;
+        item.gridCol = col;
+        item.gridRow = row;
+        item.gridRotated = rotated;
+        return Contents.Add(item);
+    }
 
     [NonSerialized] public List<GameObject> charEquipment;
 
@@ -161,6 +415,7 @@ public class ArmorItemData : EquipmentData, IRepairable
         armor.moveSpeed = this.moveSpeed;
         armor.containerCols = this.containerCols;
         armor.containerRows = this.containerRows;
+        armor.containerLayout = this.containerLayout;
 
         armor.material = this.material;
         armor.destructibility = this.destructibility;
@@ -169,6 +424,7 @@ public class ArmorItemData : EquipmentData, IRepairable
         armor.turnSpeed = this.turnSpeed;
 
         armor.charEquipment = this.charEquipment;
+        armor.contents = Contents.DeepClone();
 
         armor.partDurabilities = new List<PartDurabilityEntry>();
 

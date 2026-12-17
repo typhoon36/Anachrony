@@ -115,15 +115,7 @@ public class UI_ItemDetailPopup : UI_Popup
     void OnClickCloseButton() { Managers.UI.ClosePopupUI(this); }
 
     // FIR/커스텀 태그를 이름 앞에 붙여 표시. (호버 툴팁 UI_ItemTooltipPopup에도 동일 규칙 적용)
-    static string BuildDisplayName(ItemData item)
-    {
-        string name = Loc.Get(item.itemName);
-        if (!string.IsNullOrEmpty(item.customTag))
-            name = $"<color=#66CCFF>[{item.customTag}]</color> {name}";
-        if (item.isFoundInRaid)
-            name = $"<color=#FFA500>FIR</color> {name}";
-        return name;
-    }
+    static string BuildDisplayName(ItemData item) => ItemNameUtil.Build(item);
 
     void RefreshUI(ItemData item)
     {
@@ -396,8 +388,75 @@ public class UI_ItemDetailPopup : UI_Popup
 
     void ClearStatRows()
     {
-        GetObject((int)Gameobjects.StatListLeft).transform.DestroyAllChildren();
-        GetObject((int)Gameobjects.StatListRight).transform.DestroyAllChildren();
+        DetachAndDestroyChildren(GetObject((int)Gameobjects.StatListLeft).transform);
+        DetachAndDestroyChildren(GetObject((int)Gameobjects.StatListRight).transform);
+    }
+
+    // Destroy()는 현재 Update가 끝난 뒤에야 실제로 지워진다(Unity 공식 문서).
+    // 그 사이에 새 행을 만들고 레이아웃을 계산하면 지워질 이전 행까지 함께 계산돼 행이 겹치거나 밀린다.
+    // 그래서 먼저 부모에서 떼어 레이아웃 계산 대상에서 빼고 나서 파괴한다.
+    static void DetachAndDestroyChildren(Transform parent)
+    {
+        if (parent == null) return;
+
+        for (int i = parent.childCount - 1; i >= 0; i--)
+        {
+            Transform child = parent.GetChild(i);
+            child.gameObject.SetActive(false);
+            child.SetParent(null, false);
+            Destroy(child.gameObject);
+        }
+    }
+
+    // StatListLeft/Right의 VerticalLayoutGroup이 Force Expand Height=true라 행 개수·글자 줄 수에 따라
+    // 행 높이가 억지로 늘고 줄어 겹쳐 보였다. 행은 자기 높이만 쓰고 위에서부터 쌓이게 고정한다.
+    void ConfigureStatLists()
+    {
+        foreach (Gameobjects g in new[] { Gameobjects.StatListLeft, Gameobjects.StatListRight })
+        {
+            VerticalLayoutGroup vlg = GetObject((int)g).GetComponent<VerticalLayoutGroup>();
+            if (vlg == null) continue;
+
+            vlg.childAlignment = TextAnchor.UpperLeft;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+        }
+    }
+
+    // 행을 다 만든 뒤 한 번, 그리고 한 프레임 뒤 한 번 더 부모까지 레이아웃을 다시 계산한다.
+    // (팝업이 막 열린 프레임에는 부모 폭이 아직 확정되지 않아 줄바꿈 높이가 틀리게 계산될 수 있다)
+    void RebuildStatLayout()
+    {
+        Canvas.ForceUpdateCanvases();
+
+        foreach (Gameobjects g in new[] { Gameobjects.StatListLeft, Gameobjects.StatListRight })
+        {
+            LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)GetObject((int)g).transform);
+        }
+
+        if (gameObject.activeInHierarchy)
+        {
+            if (_statLayoutRoutine != null) StopCoroutine(_statLayoutRoutine);
+            _statLayoutRoutine = StartCoroutine(CoRebuildStatLayoutNextFrame());
+        }
+    }
+
+    Coroutine _statLayoutRoutine;
+
+    System.Collections.IEnumerator CoRebuildStatLayoutNextFrame()
+    {
+        yield return null;
+
+        Canvas.ForceUpdateCanvases();
+
+        foreach (Gameobjects g in new[] { Gameobjects.StatListLeft, Gameobjects.StatListRight })
+        {
+            LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)GetObject((int)g).transform);
+        }
+
+        _statLayoutRoutine = null;
     }
 
     // ── 무기 전용 패널 ──────────────────────────────────────────────────────
@@ -595,7 +654,8 @@ public class UI_ItemDetailPopup : UI_Popup
                 break;
 
             case UseItemData use:
-                rows.Add(new StatRow(Loc.Get("종류"), use.useType.ToString()));
+                rows.Add(new StatRow(Loc.Get("종류")
+                    , Loc.Get(use.useType.ToString())));
                 if (use.maxUseValue > 0)
                     rows.Add(new StatRow(Loc.Get("용량"), $"{use.currentValue} / {use.maxUseValue}", rightColumn: true));
                 break;
@@ -607,7 +667,7 @@ public class UI_ItemDetailPopup : UI_Popup
         // 사용처 역참조 - 퀘스트/생산/바터 재료로 필요한 곳. 항목마다 좌/우 번갈아 배치.
         List<string> usageLines = ItemUsageLookup.GetUsageLines(item.id);
         for (int i = 0; i < usageLines.Count; i++)
-            rows.Add(new StatRow(i == 0 ? Loc.Get("사용처") : "", usageLines[i], rightColumn: i % 2 == 1));
+            rows.Add(new StatRow(i == 0 ? Loc.Get("사용처") : "", usageLines[i]));   // 좁은 오른쪽 열에서 잘리지 않게 항상 전체 폭
 
         RenderStatRows(item, rows);
     }
@@ -617,6 +677,8 @@ public class UI_ItemDetailPopup : UI_Popup
     /// </summary>
     void RenderStatRows(ItemData item, List<StatRow> rows)
     {
+        ConfigureStatLists();
+
         foreach (var row in rows)
         {
             Transform parent = (row.rightColumn
@@ -626,7 +688,11 @@ public class UI_ItemDetailPopup : UI_Popup
             GameObject prefab = row.highlight ? statRowHighlightPrefab : statRowPrefab;
             GameObject go = Instantiate(prefab, parent);
             go.transform.Find("LabelText").GetComponent<TextMeshProUGUI>().text = row.label;
-            go.transform.Find("ValueText").GetComponent<TextMeshProUGUI>().text = row.value;
+            TextMeshProUGUI valueText = go.transform.Find("ValueText").GetComponent<TextMeshProUGUI>();
+            valueText.text = row.value;
+            valueText.textWrappingMode = TextWrappingModes.Normal;
+            valueText.overflowMode = TextOverflowModes.Overflow;
+            LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)go.transform);
         }
 
         // 방어구 부위 커버리지 다이어그램 - 프리팹 수정 없이 런타임 생성, StatListLeft 맨 위에 삽입
@@ -635,6 +701,8 @@ public class UI_ItemDetailPopup : UI_Popup
             GameObject diagram = BuildArmorCoverageDiagram(armorForDiagram, GetObject((int)Gameobjects.StatListLeft).transform);
             diagram.transform.SetAsFirstSibling();
         }
+
+        RebuildStatLayout();
     }
 
     // ── 방어구 커버리지 다이어그램 (런타임 UI 생성, 프리팹 의존 없음) ─────────────
@@ -659,13 +727,13 @@ public class UI_ItemDetailPopup : UI_Popup
 
         HorizontalLayoutGroup layout = diagram.GetComponent<HorizontalLayoutGroup>();
         layout.spacing = 4f;
-        layout.childForceExpandWidth = false;
+        layout.childForceExpandWidth = true;
         layout.childForceExpandHeight = false;
         layout.childAlignment = TextAnchor.MiddleLeft;
         layout.padding = new RectOffset(0, 0, 4, 4);
 
         LayoutElement rootLE = diagram.GetComponent<LayoutElement>();
-        rootLE.minHeight = 30f;
+        rootLE.minHeight = 40f;
 
         foreach (var (part, label) in ArmorDiagramParts)
         {
@@ -682,8 +750,8 @@ public class UI_ItemDetailPopup : UI_Popup
         chip.transform.SetParent(parent, false);
 
         LayoutElement le = chip.GetComponent<LayoutElement>();
-        le.preferredWidth = 36f;
-        le.preferredHeight = 26f;
+        le.preferredWidth = 52f;
+        le.preferredHeight = 36f;
 
         chip.GetComponent<Image>().color = covered ? CoveredColor : UncoveredColor;
 
@@ -699,7 +767,9 @@ public class UI_ItemDetailPopup : UI_Popup
         TextMeshProUGUI fontSource = GetText((int)Texts.ItemDescText);
         if (fontSource != null && fontSource.font != null) tmp.font = fontSource.font;
         tmp.text = label;
-        tmp.fontSize = 11f;
+        tmp.enableAutoSizing = true;
+        tmp.fontSizeMin = 12f;
+        tmp.fontSizeMax = 20f;
         tmp.alignment = TextAlignmentOptions.Center;
         tmp.color = covered ? Color.white : new Color(0.7f, 0.7f, 0.7f);
     }

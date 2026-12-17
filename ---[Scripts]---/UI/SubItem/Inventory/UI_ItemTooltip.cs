@@ -32,7 +32,9 @@ public class UI_ItemTooltip : UI_Base
         }
     }
 
-    /// <summary>툴팁이 이미 있을 때만 숨긴다. (없으면 만들지 않음)</summary>
+    /// <summary>
+    /// 툴팁이 이미 있을 때만 숨긴다. (없으면 만들지 않음)
+    /// </summary>
     public static void Hide()
     {
         if (_instance != null) _instance.OnSlotTip(false);
@@ -92,6 +94,33 @@ public class UI_ItemTooltip : UI_Base
         ClampToScreen();
     }
 
+    /// <summary>
+    /// 아이템이 아닌 단순 설명용 (배지/상태 아이콘). 
+    /// 기존 프리팹의 이름/가격 텍스트를 제목/본문으로 재사용한다.
+    /// </summary>
+    public void ShowSimple(RectTransform source, string title, string body = null)
+    {
+        OnSlotTip(true);
+        if (source != null) background.position = source.position;
+
+        GetText((int)Texts.ItemNameText).text = title;
+        GetText((int)Texts.ItemNameText).color = Color.white;
+
+        var bodyText = GetText((int)Texts.PriceText);
+        bodyText.gameObject.SetActive(!string.IsNullOrEmpty(body));
+        bodyText.text = body ?? "";
+        bodyText.color = Color.white;
+
+        LayoutRebuilder.ForceRebuildLayoutImmediate(background);
+
+        Vector3 pos = background.anchoredPosition;
+        pos.x += background.rect.width * 0.65f;
+        pos.y -= background.rect.height * 0.65f;
+        background.anchoredPosition = pos;
+
+        ClampToScreen();
+    }
+
     // 화면 밖으로 나가지 않게 보정
     void ClampToScreen()
     {
@@ -111,15 +140,7 @@ public class UI_ItemTooltip : UI_Base
         background.position += shift;
     }
 
-    static string BuildDisplayName(ItemData item)
-    {
-        string name = Loc.Get(item.itemName);
-        if (!string.IsNullOrEmpty(item.customTag))
-            name = $"<color=#66CCFF>[{item.customTag}]</color> {name}";
-        if (item.isFoundInRaid)
-            name = $"<color=#FFA500>FIR</color> {name}";
-        return name;
-    }
+    static string BuildDisplayName(ItemData item) => ItemNameUtil.Build(item);
 
     void SetPriceText(ItemData item, TraderData shopTrader)
     {
@@ -142,7 +163,7 @@ public class UI_ItemTooltip : UI_Base
         else
         {
             priceText.color = NotBuyableColor;
-            priceText.text = "이 상인은 매입하지 않습니다.";
+            priceText.text = Loc.Get("이 상인은 매입하지 않습니다.");
         }
     }
 }

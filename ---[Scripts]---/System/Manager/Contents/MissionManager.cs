@@ -59,6 +59,7 @@ public static class MissionManager
         Managers.Game.CurrentPos = Vector3.zero;
         _postDeathHealthApplied = false;
         Session.Begin(RaidMode.Pmc);
+        SnapshotBroughtIn();
     }
 
     public static bool StartScavRaid()
@@ -103,6 +104,14 @@ public static class MissionManager
 
         foreach (var c in UI_GridContainer.QuestItemContainers)
         {
+            // isRiskContainer가 켜진 퀘스트 그리드(QuestItemRaidGrid)는 레이드 중 퀘스트 아이템 전용 창고
+            // (QuestItemStorageGrid)로 옮기지 않은 아이템을 탈출 시 삭제한다. 창고 그리드의 내용만 보존한다.
+            if (c.IsRiskContainer)
+            {
+                c.ClearAll();
+                continue;
+            }
+
             foreach (var gi in c.GetPlacedItems())
             {
                 if (gi != null && gi.Item != null)
@@ -115,6 +124,7 @@ public static class MissionManager
 
         void FinalizeExtract()
         {
+            ClearBroughtInFir();
             if (Mode == RaidMode.Scav)
             {
                 Managers.Game.Scav.EndScavRaid(true);   // 탈출 성공: 소지품을 스태시로 이관
@@ -184,6 +194,7 @@ public static class MissionManager
         // 복구하고 쿨다운을 시작해야 하므로 맨 끝에서 EndScavRaid()를 호출한다.
 
         // 장비/백팩 손실 처리 (보험 가입 아이템은 회수 대기열로, 나머지는 파기. 시큐어 컨테이너는 보존)
+        ClearBroughtInFir();   // 보험 반환 등 이후 경로에서도 입고 들어간 장비의 FIR은 이미 해제된 상태
         ApplyRaidLoss();
 
 
@@ -222,6 +233,7 @@ public static class MissionManager
         Managers.Game.LifetimeStats.AbsorbRaidStats();
 
         // OnPlayerDown()과 같은 손실 처리 (포기도 장비를 잃는다)
+        ClearBroughtInFir();   // 보험 반환 등 이후 경로에서도 입고 들어간 장비의 FIR은 이미 해제된 상태
         ApplyRaidLoss();
 
 
@@ -282,6 +294,78 @@ public static class MissionManager
         }
     }
 
+    #region 입고 들어간 장비 FIR 해제 (PMC)
+    // 타르코프식: 레이드에 가져간 장비는 레이드를 마치고 스태시로 돌아오면 FIR이 아니다.
+    // 레이드 중 새로 얻은 아이템의 FIR은 유지된다. (FIR 퀘스트 제출 판정 유지)
+    // 주의: 세이브 복원 과정에서 ItemData 참조가 바뀌면 이 집합이 맞지 않는다.
+    static readonly HashSet<ItemData> _broughtIn = new HashSet<ItemData>();
+
+    static IEnumerable<ItemData> EnumerateCarriedItems()
+    {
+        var g = Managers.Game;
+        if (g.CurrentWeapon != null) yield return g.CurrentWeapon;
+        if (g.SecondaryWeapon != null) yield return g.SecondaryWeapon;
+        if (g.PistolWeapon != null) yield return g.PistolWeapon;
+        foreach (var a in g.CurrentArmor.Values)
+            if (a != null) yield return a;
+
+        var bags = new[] { g.RigItem, g.PocketItem, g.BackpackItem, g.PouchItem };
+        foreach (var bag in bags)
+        {
+            if (bag == null) continue;
+            foreach (var it in bag.Values)
+                if (it != null) yield return it;
+        }
+    }
+
+    // 데이터 딕셔너리 + 실제 그리드(런타임 기준) + 무기에 꽂힌 탄창까지 전부 순회한다.
+    // (그리드/슬롯 동기화로 ItemData가 복제되어도 broughtInRaid 플래그는 복제본에 따라간다)
+    static void ForEachRaidItem(System.Action<ItemData> action)
+    {
+        void Visit(ItemData it)
+        {
+            if (it == null) return;
+            action(it);
+            if (it is WeaponItemData w)
+            {
+                if (w.AttachedMag != null) action(w.AttachedMag);
+                if (w.TubeMag != null) action(w.TubeMag);
+            }
+        }
+
+        foreach (var it in EnumerateCarriedItems()) Visit(it);
+
+        foreach (var c in UI_GridContainer.RiskContainers)
+        {
+            if (c == null) continue;
+            foreach (var gi in c.GetPlacedItems())
+                if (gi != null) Visit(gi.Item);
+        }
+    }
+
+    static void SnapshotBroughtIn()
+    {
+        _broughtIn.Clear();
+        foreach (var it in EnumerateCarriedItems()) _broughtIn.Add(it);
+
+        ForEachRaidItem(it => it.broughtInRaid = true);
+    }
+
+    static void ClearBroughtInFir()
+    {
+        if (Mode != RaidMode.Scav)
+        {
+            foreach (var it in _broughtIn) it.isFoundInRaid = false;   // 스캐브 수확물은 FIR 유지
+            ForEachRaidItem(it =>
+            {
+                if (it.broughtInRaid) it.isFoundInRaid = false;        // 복제된 참조도 플래그로 잡는다
+            });
+        }
+        ForEachRaidItem(it => it.broughtInRaid = false);
+        _broughtIn.Clear();
+    }
+    #endregion
+
     static void EnqueueInsuredItems(UI_GridContainer container)
     {
         foreach (var gi in container.GetPlacedItems())
@@ -293,7 +377,17 @@ public static class MissionManager
 
     static void EnqueueIfInsured(ItemData item)
     {
-        if (item != null && item.isInsured)
+        if (item == null) return;
+
+        // 무기 본체는 미가입이어도 가입해 둔 탄창은 따로 회수한다.
+        if (item is WeaponItemData w && !w.isInsured)
+        {
+            if (w.AttachedMag != null && w.AttachedMag.isInsured) Managers.Game.Insurance?.Enqueue(w.AttachedMag);
+            if (w.TubeMag != null && w.TubeMag.isInsured) Managers.Game.Insurance?.Enqueue(w.TubeMag);
+            return;
+        }
+
+        if (item.isInsured)
             Managers.Game.Insurance?.Enqueue(item);
     }
 }

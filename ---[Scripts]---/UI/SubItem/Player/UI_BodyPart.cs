@@ -6,9 +6,9 @@ namespace Scripts.UI.SubItem
 {
     /*
      * File: UI_BodyPart.cs
-     * Desc : 플레이어 신체 부위 UI
+     * Desc : 플레이어 신체 부위 UI (인벤 건강 패널에서는 소모품 드롭 대상)
      */
-    public class UI_BodyPart : MonoBehaviour
+    public class UI_BodyPart : MonoBehaviour, IGridDropTarget
     {
         public Define.BodyPart bodyPart;
 
@@ -80,6 +80,24 @@ namespace Scripts.UI.SubItem
                 // 파괴된 부위는 바를 완전히 비워서(0) 원게임처럼 "이 부위는 죽었다"는 걸 시각적으로 구분.
                 _fillBar.fillAmount = hpData.IsDestroyed ? 0f : ratio;
             }
+        }
+
+        // ── 소모품 드롭 사용 (인벤 팝업 HealthPanel) ──────────────────────────
+        // 이 부위 위에 놓으면 그 부위를 대상으로 사용한다. 부위가 필요 없는 아이템(음식/음료 등)은 부위를 무시한다.
+        public bool CanAccept(ItemData item) => item is UseItemData;
+
+        public void OnGridItemDropped(UI_GridItem gridItem)
+        {
+            UI_InvenPopup inven = UI_InvenPopup.Instance;
+            if (inven == null || gridItem == null || !(gridItem.Item is UseItemData use)) return;
+
+            if (inven.CanUseItemFrom(gridItem.Container) == false)
+            {
+                Managers.UI.MakeSubItem<UI_Guide>().SetInfo("소지품에 있는 아이템만 사용할 수 있습니다.", Color.red);
+                return;
+            }
+
+            inven.TryUseItem(use, gridItem.Container, bodyPart);
         }
     }
 }

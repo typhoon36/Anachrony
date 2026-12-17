@@ -14,6 +14,6 @@ public class ContainerLootItem : ItemData
         itemType = Define.ItemType.Unknown;
         gridWidth = 2;
         gridHeight = 2;
-        itemDesc = $"{source.Name} 수색 중...";
+        itemDesc = Loc.Format("{0} 수색 중...", Loc.Get(source.Name));
     }
 }

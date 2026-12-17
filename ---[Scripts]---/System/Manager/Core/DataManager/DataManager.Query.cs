@@ -110,8 +110,16 @@ public partial class DataManager
             return new List<(int itemId, int count)>();
         }
 
-        return _dropTableService.Roll(dropItems);
+        List<(int itemId, int count)> rolled = _dropTableService.Roll(dropItems);
+
+        // 맵에 설치된 QuestItemPickup으로만 얻을 수 있는 아이템은 상자/시체 드롭에서 제외한다.
+        rolled.RemoveAll(r => WorldPlacedOnlyItemIds.Contains(r.itemId));
+        return rolled;
     }
+
+    // 맵에 설치된 QuestItemPickup으로만 얻고, 퀘스트 전용 그리드에 보관되는 아이템 ID.
+    // (JunkItemData 중 8011 크스 맥주 병만 해당. 다른 잡템은 상자에서 나오는 일반 아이템이다.)
+    public static readonly HashSet<int> WorldPlacedOnlyItemIds = new HashSet<int> { 8011 };
     #endregion
 
     #region === 조회 공통 헬퍼 ===

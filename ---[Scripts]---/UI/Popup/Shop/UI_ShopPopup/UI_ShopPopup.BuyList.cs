@@ -15,11 +15,13 @@ public partial class UI_ShopPopup
     void OnEnable()
     {
         TraderService.Restocked += HandleTraderRestocked;
+        SubscribeSellGridEvents();
     }
 
     void OnDisable()
     {
         TraderService.Restocked -= HandleTraderRestocked;
+        UnsubscribeSellGridEvents();
     }
 
     void HandleTraderRestocked(int traderId)

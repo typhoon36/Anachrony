@@ -37,7 +37,7 @@ namespace Scripts.UI.SubItem
             var nameText = GetText((int)Texts.NameText);
             if (nameText != null)
             {
-                nameText.text = extractName;
+                nameText.text = Loc.Get(extractName); // 씬에서 한글로 지은 탈출구 이름도 번역
                 nameText.color = color;
             }
 

@@ -163,6 +163,18 @@ namespace Scripts.Contents.Controllers.Monster
 
         void Awake()
         {
+            // 프리팹의 _id가 0이면 시트(MonsterData)를 하나도 못 찾아 이름/드롭이 전부 비게 된다.
+            // 인스펙터를 빠뜨려도 동작하도록 프리팹 이름 끝 숫자(Monster_1 -> 1)로 보정한다.
+            if (_id <= 0)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(name, @"(\d+)(?:\s*\(Clone\))?\s*$");
+                if (m.Success && int.TryParse(m.Groups[1].Value, out int parsed) && parsed > 0)
+                {
+                    _id = parsed;
+                    Debug.LogWarning($"[MonsterStat] {name}: 프리팹 _id가 0이라 이름에서 {_id}로 보정했습니다. 프리팹의 Id를 직접 지정하세요.");
+                }
+            }
+
             MonsterDataAccessor accessor = Managers.Data.MonsterData;
 
             MonsterStat masterStat = null;

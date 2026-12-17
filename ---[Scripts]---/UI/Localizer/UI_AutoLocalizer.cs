@@ -17,7 +17,16 @@ public class UI_AutoLocalizer : MonoBehaviour
         public string ko;               // 프리팹에 있던 한국어 원문 (키)
         public TMP_FontAsset koFont;    // 원래 폰트
         public string applied;          // 마지막으로 이 컴포넌트가 넣은 글자
+
+        // 영어는 한글보다 길어 한글 기준 크기/박스에서 넘치므로, 영어일 때만 자동 크기 축소를 켠다.
+        public float koSize;
+        public bool koAutoSize;
+        public float koMin;
+        public float koMax;
     }
+
+    // 영어일 때 최소 글자 크기 비율 (원래 크기 기준). 박스에 들어갈 때까지 이 범위에서 줄어든다.
+    const float EnglishMinScale = 0.55f;
 
     readonly List<Entry> _entries = new List<Entry>();
 
@@ -46,6 +55,10 @@ public class UI_AutoLocalizer : MonoBehaviour
                 ko = t.text.Replace("\r\n", "\n"),
                 koFont = t.font,
                 applied = t.text,
+                koSize = t.fontSize,
+                koAutoSize = t.enableAutoSizing,
+                koMin = t.fontSizeMin,
+                koMax = t.fontSizeMax,
             });
         }
 
@@ -81,6 +94,27 @@ public class UI_AutoLocalizer : MonoBehaviour
                 ? e.koFont
                 : (Loc.EnglishFont != null ? Loc.EnglishFont : e.koFont);
             if (font != null) e.text.font = font;
+
+            ApplySize(e, language);
         }
+    }
+
+    // 한국어: 프리팹 원래 설정 복원 / 영어: 원래 크기를 상한으로 두고 박스에 맞게 자동 축소
+    static void ApplySize(Entry e, GameLanguage language)
+    {
+        TMP_Text t = e.text;
+        if (language == GameLanguage.Korean)
+        {
+            t.enableAutoSizing = e.koAutoSize;
+            t.fontSizeMin = e.koMin;
+            t.fontSizeMax = e.koMax;
+            t.fontSize = e.koSize;
+            return;
+        }
+
+        float max = e.koAutoSize ? e.koMax : e.koSize;
+        t.enableAutoSizing = true;
+        t.fontSizeMax = max;
+        t.fontSizeMin = Mathf.Max(1f, max * EnglishMinScale);
     }
 }

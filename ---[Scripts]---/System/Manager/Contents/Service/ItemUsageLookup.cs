@@ -19,8 +19,8 @@ public static class ItemUsageLookup
                         && t.targetType != Define.QuestType.FindItem
                         && t.targetType != Define.QuestType.PlaceItem) continue;
 
-                    lines.Add($"퀘스트 · {quest.titleName} ({t.targetCount}개)");
-                    break; 
+                    lines.Add(Loc.Format("퀘스트 · {0} ({1}개)", Loc.Get(quest.titleName), t.targetCount));
+                    break;
                 }
             }
         }

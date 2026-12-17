@@ -26,6 +26,10 @@ public class MonsterSpawningPool : MonoBehaviour
 
     int _oldCount = 0;      // 임시 변수 (에러 방지)
 
+    [Header("Scene View (에디터 전용 표시)")]
+    [SerializeField] bool _drawSpawnGizmo = true;
+    [SerializeField] Color _gizmoColor = new Color(1f, 0.35f, 0.1f, 1f);
+
     // 몬스터가 죽은 뒤 이 시간(초)이 지나야 슬롯이 비워져 다시 스폰된다. 0이면 즉시 리필.
     [SerializeField] float _refillDelaySec = 0f;
 
@@ -131,9 +135,56 @@ public class MonsterSpawningPool : MonoBehaviour
         _oldCount--;
     }
 
-    // 스폰에 사용할 프리팹.
-    GameObject PickMonsterPrefab() { return _spawnMonsterNumber; }
+    // ---- 씬 뷰 표시 ----
+    // 스폰 범위: _spawnPos(월드 좌표)를 중심으로 반지름 _spawnRadius인 XZ 평면 원 안에서 위치를 뽑는다.
+    // (ReserveSpawn이 randDir.y = 0으로 높이를 없애므로 구가 아니라 원판이다)
+    // 주의: 중심은 이 오브젝트의 transform이 아니라 _spawnPos 값이다.
+    void OnDrawGizmos()
+    {
+        if (!_drawSpawnGizmo) return;
 
+        Gizmos.color = _gizmoColor;
+        DrawCircleXZ(_spawnPos, _spawnRadius, 64);
+
+#if UNITY_EDITOR
+        // 스폰 면적: 반투명 원판 (선택 시 더 진하게) + 반지름/최대 수 라벨
+        bool selected = UnityEditor.Selection.Contains(gameObject);
+        Color fill = _gizmoColor; fill.a = selected ? 0.22f : 0.07f;
+        UnityEditor.Handles.color = fill;
+        UnityEditor.Handles.DrawSolidDisc(_spawnPos, Vector3.up, _spawnRadius);
+        UnityEditor.Handles.Label(_spawnPos + Vector3.up * 0.6f, $"{name}\n반경 {_spawnRadius:0.#}m / 최대 {_keepMonsterCount}마리");
+#endif
+
+        // 중심점 십자 표시
+        float cross = Mathf.Max(0.25f, _spawnRadius * 0.05f);
+        Gizmos.DrawLine(_spawnPos + Vector3.left * cross, _spawnPos + Vector3.right * cross);
+        Gizmos.DrawLine(_spawnPos + Vector3.back * cross, _spawnPos + Vector3.forward * cross);
+
+        // 풀 오브젝트와 _spawnPos가 떨어져 있으면 점선 대신 얇은 선으로 연결해서 어긋남을 바로 알 수 있게 한다.
+        Color link = _gizmoColor; link.a = 0.35f;
+        Gizmos.color = link;
+        Gizmos.DrawLine(transform.position, _spawnPos);
+    }
+
+    static void DrawCircleXZ(Vector3 center, float radius, int segments)
+    {
+        if (radius <= 0f) return;
+
+        Vector3 prev = center + new Vector3(radius, 0f, 0f);
+        for (int i = 1; i <= segments; i++)
+        {
+            float angle = i * Mathf.PI * 2f / segments;
+            Vector3 next = center + new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+            Gizmos.DrawLine(prev, next);
+            prev = next;
+        }
+    }
+
+    // 스폰에 사용할 프리팹.
+    GameObject PickMonsterPrefab()
+    {
+        return _spawnMonsterNumber;
+    }
 
     // ---- 봇 스폰 밀도 조절 ----
     // 레이드 경과 시간에 따라 목표 동시 생존 몬스터 수(_keepMonsterCount)를 startCount에서

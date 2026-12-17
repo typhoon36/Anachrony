@@ -7603,6 +7603,7 @@ GameObject:
   - component: {fileID: 658045034733712241}
   - component: {fileID: 6851397474824373983}
   - component: {fileID: 2313870911306441210}
+  - component: {fileID: 9011273257822330350}
   m_Layer: 7
   m_Name: Player
   m_TagString: Player
@@ -8477,6 +8478,23 @@ MonoBehaviour:
     slot: 1
     pmc: {fileID: 2100000, guid: 1cc50ade65a936045b0bda422a93fac6, type: 2}
     scav: {fileID: 2100000, guid: ca4f4fa46621fb0498e67572261dacad, type: 2}
+--- !u!114 &9011273257822330350
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2711890309593448496}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 79f46137fbea7b24ba97300ecac1fad2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FirstPersonBodyCuller
+  _visibleNameContains:
+  - Glove
+  - Shirt
+  _hideRestOfBody: 1
+  _refreshInterval: 0.5
 --- !u!1 &2721611209918033716
 GameObject:
   m_ObjectHideFlags: 0
@@ -25547,7 +25565,7 @@ Camera:
     height: 1
   near clip plane: 0.01
   far clip plane: 1000
-  field of view: 55
+  field of view: 90
   orthographic: 0
   orthographic size: 5
   m_Depth: 0

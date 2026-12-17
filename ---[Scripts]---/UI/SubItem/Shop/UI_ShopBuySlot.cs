@@ -4,7 +4,7 @@ using UnityEngine.EventSystems;
 
 /*
  * File: UI_ShopBuySlot.cs
- * Desc: 아이템 구매 버튼 
+ * Desc: 아이템 구매 슬롯
  */
 public class UI_ShopBuySlot : UI_ItemSlot
 {
@@ -56,7 +56,7 @@ public class UI_ShopBuySlot : UI_ItemSlot
         // 무기만: 기본 탄창 장탄 수 표시 (DefaultMagId 없으면 생략)
         magInfoText = "";
         if (item is WeaponItemData w && w.defaultMagId >= 0
-            && Managers.Data.TryGetItem(w.defaultMagId, out ItemData m) 
+            && Managers.Data.TryGetItem(w.defaultMagId, out ItemData m)
             && m is MagazineItemData mag)
             magInfoText = Loc.Format("{0}발", mag.capacity);
 
@@ -75,7 +75,7 @@ public class UI_ShopBuySlot : UI_ItemSlot
 
         // stock < 0이면 무제한
         isSoldOut = maxStock >= 0 && stock <= 0;
-        stockText = maxStock >= 0 ? $"{stock}/{maxStock}" : "재고 많음";
+        stockText = maxStock >= 0 ? $"{stock}/{maxStock}" : Loc.Get("재고 많음");
 
         RefreshStockVisual();
     }
@@ -86,7 +86,7 @@ public class UI_ShopBuySlot : UI_ItemSlot
         if (icon != null) icon.sprite = buySprite;
 
         TextMeshProUGUI priceLabel = GetText((int)Texts.BuyItemPrice);
-        if (priceLabel != null) 
+        if (priceLabel != null)
             priceLabel.text = itemPriceText;
 
         TextMeshProUGUI magLabel = GetText((int)Texts.MagInfoText);

@@ -74,6 +74,11 @@ namespace Scripts.Contents.Controllers.Player.Weapon
             WriteBackToData(weaponData);
         }
 
+        // 리볼버는 약실(챔버)이 실린더의 한 칸이므로 따로 빼지 않고 합산해 "6/6"으로 표시한다.
+        public override int GetDisplayAmmo() => GetActiveAmmo();
+
+        public override int GetDisplayMaxAmmo() => loadedMagazine != null ? loadedMagazine.capacity : 0;
+
         // 샷건/리볼버: 구경이 맞는 낱탄이 인벤토리에 있어야 재장전 가능
         public override bool CanReload()
         {

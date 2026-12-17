@@ -44,6 +44,10 @@ public class ScavService
     WeaponItemData _bkSecondary, _bkPistol;
     Dictionary<int, ItemData> _bkRig, _bkPocket, _bkBackpack, _bkPouch, _bkQuick;
 
+    // 스캐브 레이드 동안 PMC의 허기/갈증/부위별 체력 백업 (스캐브 레이드가 PMC 수치를 깎지 않게 한다)
+    int _bkHunger, _bkThirst, _bkMaxHunger, _bkMaxThirst;
+    Dictionary<Define.BodyPart, BodyPartHealth> _bkBody;
+
     /// <summary>스캐브 로드아웃이 적용 중인지 (PMC 백업이 있는 동안 true)</summary>
     public bool IsScavLoadoutActive => _hasBackup;
 
@@ -148,7 +152,8 @@ public class ScavService
         {
             if (type == Define.ArmorType.Unknown ||
                 type == Define.ArmorType.MaxCount ||
-                type == Define.ArmorType.SecureContainer)   // 스캐브는 보안 컨테이너가 없다
+                type == Define.ArmorType.SecureContainer ||   // 스캐브는 보안 컨테이너가 없다
+                type == Define.ArmorType.Chest)               // 스캐브는 방탄복을 착용하지 않는다
             {
                 continue;
             }
@@ -193,6 +198,8 @@ public class ScavService
         _bkQuick = g.QuickSlotList;
         _hasBackup = true;
 
+        BackupPmcVitals(g);   // PMC 허기/갈증/체력 보존 -> 스캐브는 만피로 시작
+
         EnsureRolled();
 
         g.CurrentWeapon = _pendingWeapon;
@@ -207,6 +214,7 @@ public class ScavService
         g.QuickSlotList = new Dictionary<int, ItemData>();
 
         FillScavLoot(g);
+        MarkScavGearFoundInRaid(g);   // 스캐브가 들고 있는 장비/소지품은 전부 인레이드
 
         // 다음 스캐브 런은 새로 추첨한다.
         _pendingWeapon = null;
@@ -263,6 +271,8 @@ public class ScavService
             g.PouchItem = _bkPouch;
             g.QuickSlotList = _bkQuick;
 
+            RestorePmcVitals(g);   // 스캐브 레이드에서 소모한 허기/갈증/체력은 PMC에 영향을 주지 않는다
+
             _hasBackup = false;   // ReloadFromData보다 먼저 (스캐브 파우치 0칸 처리 해제)
             _backupWeapon = null;
             _bkSecondary = null;
@@ -283,6 +293,67 @@ public class ScavService
 
         _cooldownEndTicks
             = DateTime.UtcNow.AddSeconds(DEFAULT_COOLDOWN_SEC * reputationFactor).Ticks;
+    }
+
+    void BackupPmcVitals(GameManager g)
+    {
+        StatsService s = g.Stats;
+        HealthService h = g.Health;
+        if (s == null) return;
+
+        _bkHunger = s.Hunger; _bkMaxHunger = s.MaxHunger;
+        _bkThirst = s.Thirst; _bkMaxThirst = s.MaxThirst;
+
+        _bkBody = new Dictionary<Define.BodyPart, BodyPartHealth>();
+        if (h != null)
+        {
+            for (int i = 0; i < (int)Define.BodyPart.MaxCount; i++)
+            {
+                BodyPartHealth p = h.GetPart((Define.BodyPart)i);
+                _bkBody[(Define.BodyPart)i] = new BodyPartHealth
+                {
+                    part = p.part,
+                    currentHp = p.currentHp,
+                    maxHp = p.maxHp,
+                    states = p.states,
+                };
+            }
+
+            // 스캐브는 온전한 몸으로 시작
+            for (int i = 0; i < (int)Define.BodyPart.MaxCount; i++)
+            {
+                BodyPartHealth p = h.GetPart((Define.BodyPart)i);
+                p.currentHp = p.maxHp;
+                p.states = Define.BodyState.None;
+            }
+        }
+
+        s.Hunger = s.MaxHunger;
+        s.Thirst = s.MaxThirst;
+    }
+
+    void RestorePmcVitals(GameManager g)
+    {
+        StatsService s = g.Stats;
+        HealthService h = g.Health;
+
+        if (s != null)
+        {
+            s.MaxHunger = _bkMaxHunger; s.Hunger = _bkHunger;
+            s.MaxThirst = _bkMaxThirst; s.Thirst = _bkThirst;
+        }
+
+        if (h != null && _bkBody != null)
+        {
+            foreach (var kv in _bkBody)
+            {
+                BodyPartHealth p = h.GetPart(kv.Key);
+                p.currentHp = kv.Value.currentHp;
+                p.maxHp = kv.Value.maxHp;
+                p.states = kv.Value.states;
+            }
+        }
+        _bkBody = null;
     }
 
     // 비어있는 슬롯(null / id 0)은 제외하고 착용 장비를 목록에 추가한다.
@@ -329,6 +400,25 @@ public class ScavService
     static void Put(Dictionary<int, ItemData> bag, ItemData item)
     {
         if (item != null) bag[bag.Count] = item;
+    }
+
+    // 스캐브 장착 장비와 소지품 전부에 인레이드(FIR) 표시를 한다.
+    static void MarkScavGearFoundInRaid(GameManager g)
+    {
+        void Mark(ItemData item) { if (item != null && !item.IsNull() && item.id != 0) item.isFoundInRaid = true; }
+
+        WeaponItemData w = g.CurrentWeapon;
+        Mark(w);
+        if (w != null) Mark(w.AttachedMag);
+        Mark(g.SecondaryWeapon);
+        Mark(g.PistolWeapon);
+
+        if (g.CurrentArmor != null)
+            foreach (ArmorItemData armor in g.CurrentArmor.Values) Mark(armor);
+
+        foreach (var bag in new[] { g.RigItem, g.PocketItem, g.BackpackItem, g.PouchItem })
+            if (bag != null)
+                foreach (ItemData item in bag.Values) Mark(item);
     }
 
     void FillScavLoot(GameManager g)

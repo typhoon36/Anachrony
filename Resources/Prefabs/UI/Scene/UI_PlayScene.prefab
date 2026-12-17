@@ -2878,7 +2878,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uBB38"
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 0b0e3e7dd0f3bbe45a2ca7939648d1a7, type: 2}
   m_sharedMaterial: {fileID: -3884793990598066773, guid: 0b0e3e7dd0f3bbe45a2ca7939648d1a7, type: 2}
@@ -3319,7 +3319,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::UI_PlayScene
   _inventory: {fileID: 8646383256544168763, guid: 604570039e37d5a479999ef0430fc71a, type: 3}
-  _slotTip: {fileID: 9149484027937488459, guid: d30e46d16e3b3f146a2c123aeb0b7691, type: 3}
   _itemDetail: {fileID: 4768558217585682743, guid: e2f99b24e88289c419df09ce1ce30f5b, type: 3}
   _menu: {fileID: 9036102448760331936, guid: cc099c1aa5cf85f4fa270c44e777ae9c, type: 3}
   _extractListShowSeconds: 5

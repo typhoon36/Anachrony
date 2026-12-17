@@ -9,6 +9,7 @@ public class SoundManager
 
     // 사망 연출 중인가. true인 동안은 월드 소리(효과음/3D 소리)를 새로 재생하지 않는다.
     bool _isDeathAudio;
+    AudioSource _deathSource;   // 사망 BGM 전용 소스
 
     // 사망 BGM (Resources/Sounds/ 기준). 한 번만 재생하려면 false, 반복하려면 true.
     const string DeathBgmPath = "BGM/BGM2";
@@ -23,6 +24,10 @@ public class SoundManager
             root = new GameObject { name = "@Sound" };
             Object.DontDestroyOnLoad(root);
         }
+
+        // 플레이어 카메라(AudioListener)가 없는 씬(레이드 결과/치료 화면 등)에서도 BGM이 들리게 하는 예비 리스너
+        if (root.GetComponent<AudioListenerFallback>() == null)
+            root.AddComponent<AudioListenerFallback>();
 
         string[] soundNames = System.Enum.GetNames(typeof(Define.Sound));
         for (int i = 0; i < soundNames.Length - 1; i++)
@@ -111,6 +116,9 @@ public class SoundManager
         AudioClip clip = GetOrAddAudioClip(path, Define.Sound.Bgm);
         if (clip == null) return;
 
+        // 압축 오디오는 처음 재생 때 디코딩이 늦어질 수 있어 미리 로드를 요청한다.
+        if (clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
+
         src.volume = _bgmVolume;
         if (src.isPlaying && src.clip == clip) return;
 
@@ -128,7 +136,11 @@ public class SoundManager
     /// </summary>
     public void PlayDeathBgm()
     {
-        if (_isDeathAudio) return;
+        if (_isDeathAudio)
+        {
+            Debug.LogWarning("[DeathBgm] 이미 사망 연출 중(_isDeathAudio=true)이라 재생을 건너뜀 - 이전 사망 후 ResetDeathAudio()가 호출되지 않았을 수 있음");
+            return;
+        }
         _isDeathAudio = true;
 
         // 공용 Effect 채널(@Sound)은 씬이 바뀌어도 남으므로 재생 중이던 소리를 비운다.
@@ -137,7 +149,51 @@ public class SoundManager
 
         AudioListener.pause = true;
 
-        PlayBgm(DeathBgmPath, DeathBgmLoop);
+        // BGM/UI 채널이 일시정지 대상에서 빠지도록 매번 다시 확실히 설정한다. (Init 이후 다른 곳에서 바뀌어도 안전)
+        AudioSource bgm = _audioSources[(int)Define.Sound.Bgm];
+        if (bgm != null)
+        {
+            bgm.ignoreListenerPause = true;
+            bgm.enabled = true;
+            bgm.mute = false;
+            bgm.spatialBlend = 0f;
+        }
+
+        AudioSource ui = _audioSources[(int)Define.Sound.UI];
+        if (ui != null) ui.ignoreListenerPause = true;
+
+        // 일반 BGM 채널은 씬 BGM 로직(BaseScene, StopBgm 등)과 상태를 공유해서 사망 BGM이 묻힐 수 있다.
+        // 사망 BGM은 전용 AudioSource(2D, 리스너 일시정지 무시)로 따로 재생한다.
+        if (bgm != null) { bgm.Stop(); bgm.clip = null; }
+
+        AudioClip clip = GetOrAddAudioClip(DeathBgmPath, Define.Sound.Bgm);
+        if (clip == null)
+        {
+            Debug.LogWarning($"[DeathBgm] 클립을 불러오지 못함: {DeathBgmPath}");
+            return;
+        }
+
+        if (clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
+
+        if (_deathSource == null)
+        {
+            GameObject go = new GameObject("@DeathBgm");
+            Object.DontDestroyOnLoad(go);
+            _deathSource = go.AddComponent<AudioSource>();
+            _deathSource.playOnAwake = false;
+            _deathSource.spatialBlend = 0f;
+            _deathSource.priority = 0;
+            _deathSource.ignoreListenerPause = true;
+        }
+
+        _deathSource.Stop();
+        _deathSource.clip = clip;
+        _deathSource.loop = DeathBgmLoop;
+        _deathSource.volume = _bgmVolume;
+        _deathSource.Play();
+
+        Debug.Log($"[DeathBgm] clip={clip.name} len={clip.length:0.0}s playing={_deathSource.isPlaying} vol={_deathSource.volume} " +
+                  $"listeners={Object.FindObjectsByType<AudioListener>(FindObjectsInactive.Exclude).Length} listenerVol={AudioListener.volume} paused={AudioListener.pause}");
     }
 
     /// <summary>사망 연출을 해제한다. 새 씬이 시작될 때 호출한다. (사망 연출 중이 아니면 아무것도 하지 않음)</summary>
@@ -147,6 +203,7 @@ public class SoundManager
 
         _isDeathAudio = false;
         AudioListener.pause = false;
+        if (_deathSource != null) { _deathSource.Stop(); _deathSource.clip = null; }
     }
 
     public void StopBgm()

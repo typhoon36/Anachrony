@@ -55,6 +55,24 @@ namespace Scripts.UI.Scene
         int _lastAmmoMax = int.MinValue;
         int _lastTimerSec = int.MinValue;
         string _lastFireModeKey; // 마지막으로 표시한 발사 모드 (null = 표시 없음)
+        WeaponController _lastFireModeWeapon; // 사격모드를 마지막으로 읽은 무기 (무기 교체와 모드 변경을 구분)
+
+        enum AmmoHudMode { OnDemand, Always }
+
+        [Header("탄약 / 사격모드 HUD ")]
+        [Tooltip("OnDemand: 탄창 확인(M)·사격모드 변경(B) 때만 잠깐 표시 \nAlways: 항상 표시")]
+        [SerializeField] AmmoHudMode _ammoHudMode = AmmoHudMode.OnDemand;
+        [Tooltip("탄창 확인 후 탄약 표시를 유지하는 시간(초). 탄창 확인 문구(2.5초 + 0.5초 페이드)와 맞춰 3초")]
+        [SerializeField] float _ammoShowSeconds = 3f;
+        [Tooltip("사격모드 변경 후 모드 표시를 유지하는 시간(초)")]
+        [SerializeField] float _fireModeShowSeconds = 2f;
+        [Tooltip("표시가 끝나기 전 서서히 사라지는 시간(초)")]
+        [SerializeField] float _hudFadeSeconds = 0.4f;
+
+        CanvasGroup _ammoGroup;
+        CanvasGroup _fireModeGroup;
+        float _ammoHideAt;      // Time.unscaledTime 기준
+        float _fireModeHideAt;
 
         // 탄창 확인 결과 표시용 임시 텍스트 (탄약 카운터 텍스트를 복제해 바로 위에 띄운다)
         const float MagCheckShowSeconds = 2.5f;
@@ -90,6 +108,7 @@ namespace Scripts.UI.Scene
             Bind<Slider>(typeof(Sliders));
 
             SetupStaminaBar();
+            SetupAmmoHud();
 
             // HealthGroup(미니 신체 실루엣, 색상 전용)과 StatusIconBar(통합 상태 아이콘)는
             // 레이드 진입 시 항상 켜져 있어야 함 — 프리팹에 비활성 상태로 들어와도 강제 On
@@ -221,6 +240,7 @@ namespace Scripts.UI.Scene
 
             RefreshAmmoCounter();
             RefreshAutoUI();
+            UpdateAmmoHudVisibility();
 
             RefreshStaminaBar();
         }
@@ -334,7 +354,67 @@ namespace Scripts.UI.Scene
             }
         }
 
-        // 현재 활성 무기의 약실+탄창 잔탄 / 최대장탄수 표시 (예: "28 / 30")
+        // ── 탄약 / 사격모드 HUD ──────────────────────────────────────────────
+        // 텍스트 오브젝트는 계속 켜 두고 CanvasGroup 알파로만 숨긴다.
+        // (SetActive로 끄면 풀링/Bind 캐시와 충돌하고, 값 갱신도 멈춘다)
+        void SetupAmmoHud()
+        {
+            _ammoGroup = PrepareHudGroup(GetText((int)Texts.AmmoCounterText));
+            _fireModeGroup = PrepareHudGroup(GetText((int)Texts.AutoText));
+
+            SettingService.OnLanguageChanged += OnHudLanguageChanged;
+            UpdateAmmoHudVisibility(); // 첫 프레임에 프리팹의 기본 글자가 잠깐 보이지 않게
+        }
+
+        static CanvasGroup PrepareHudGroup(TextMeshProUGUI text)
+        {
+            if (text == null) return null;
+
+            CanvasGroup group = text.gameObject.GetOrAddComponent<CanvasGroup>();
+            group.interactable = false;
+            group.blocksRaycasts = false;
+            return group;
+        }
+
+        // 탄약 표시를 잠깐 띄운다. (탄창 확인 때 호출)
+        void RevealAmmo() => _ammoHideAt = Time.unscaledTime + _ammoShowSeconds;
+
+        // 사격모드 표시를 잠깐 띄운다. (같은 무기에서 모드가 바뀔 때 호출)
+        void RevealFireMode() => _fireModeHideAt = Time.unscaledTime + _fireModeShowSeconds;
+
+        void UpdateAmmoHudVisibility()
+        {
+            bool always = _ammoHudMode == AmmoHudMode.Always;
+            SetGroupAlpha(_ammoGroup, always ? 1f : FadeAlpha(_ammoHideAt));
+            SetGroupAlpha(_fireModeGroup, always ? 1f : FadeAlpha(_fireModeHideAt));
+        }
+
+        // 남은 시간이 페이드 구간 안이면 서서히, 끝났으면 0, 아직 멀었으면 1
+        float FadeAlpha(float hideAt)
+        {
+            float remain = hideAt - Time.unscaledTime;
+            if (remain <= 0f) return 0f;
+            if (_hudFadeSeconds <= 0f) return 1f;
+            return Mathf.Clamp01(remain / _hudFadeSeconds);
+        }
+
+        static void SetGroupAlpha(CanvasGroup group, float alpha)
+        {
+            if (group != null && Mathf.Approximately(group.alpha, alpha) == false)
+                group.alpha = alpha;
+        }
+
+        // 인게임 언어가 바뀌면 사격모드 글자를 새 언어로 다시 그린다.
+        // (값이 안 바뀌면 문자열을 다시 만들지 않는 캐시 때문에 예전 언어가 남기 때문)
+        void OnHudLanguageChanged(GameLanguage _)
+        {
+            _lastFireModeKey = null;
+            _lastFireModeWeapon = null; // 무기 교체로 취급 -> 사격모드를 새로 띄우지는 않는다
+            RefreshAutoUI();
+        }
+
+        // 현재 활성 무기의 탄창 잔탄 / 탄창 용량. 약실 탄은 빼고 센다. (예: 30발 탄창 -> "29 / 30")
+        // 값은 항상 최신으로 맞춰 두고, 보일지 말지는 UpdateAmmoHudVisibility가 정한다.
         void RefreshAmmoCounter()
         {
             var ammoText = GetText((int)Texts.AmmoCounterText);
@@ -351,23 +431,30 @@ namespace Scripts.UI.Scene
                 return;
             }
 
-            int current = weapon.GetActiveAmmo();
-            int max = weapon.GetMaxAmmo();
+            int current = weapon.GetDisplayAmmo();
+            int max = weapon.GetDisplayMaxAmmo();
             if (current != _lastAmmoInClip || max != _lastAmmoMax) // 값 안 바뀌면 문자열 재생성 스킵
             {
                 _lastAmmoInClip = current;
                 _lastAmmoMax = max;
-                ammoText.text = $"{current} / {max}";
+                ammoText.text = FormatAmmo(current, max);
             }
         }
 
-        // 현재 활성 무기의 발사 모드를 한글로 표시 (연발 / 점사 / 단발)
-        // 발사 모드는 인게임에서 키로 바뀌므로 매 프레임 확인하되, 값이 바뀔 때만 문자열을 갱신한다.
+        // 잔탄은 크게, "/ 용량"은 작고 흐리게. 비었으면 빨강, 탄창이 없으면 "- / -".
+        static string FormatAmmo(int current, int max)
+        {
+            if (max <= 0) return "<color=#8C8C8C>- / -</color>";
+
+            string cur = current <= 0 ? $"<color=#E04B4B>{current}</color>" : current.ToString();
+            return $"{cur}<size=55%><color=#B8B8B8> / {max}</color></size>";
+        }
+
+        // 현재 활성 무기의 사격모드 표시 (단발 / 점사 / 연발, 영어에서는 번역표 기준)
+        // 사격모드는 인게임에서 키(B)로 바뀌므로 매 프레임 확인하되, 값이 바뀔 때만 문자열을 갱신한다.
         void RefreshAutoUI()
         {
-            // 현재 활성 무기의 발사 모드가 자동인지 여부를 표시
             var autoText = GetText((int)Texts.AutoText);
-
             if (autoText == null) return;
 
             if (_cachedPlayer == null)
@@ -378,30 +465,40 @@ namespace Scripts.UI.Scene
             if (weapon == null) // 맨손/무기 없음: 표시 비우기
             {
                 if (_lastFireModeKey != null) { autoText.text = string.Empty; _lastFireModeKey = null; }
+                _lastFireModeWeapon = null;
                 return;
             }
 
             string key = weapon.FireMode.ToString();
-            if (key == _lastFireModeKey) return;
+            bool sameWeapon = weapon == _lastFireModeWeapon;
+            if (key == _lastFireModeKey && sameWeapon) return;
 
             _lastFireModeKey = key;
+            _lastFireModeWeapon = weapon;
+            autoText.text = GetFireModeLabel(key);
+
+            // 무기를 바꿨을 때가 아니라, 같은 무기에서 모드를 바꿨을 때만 띄운다.
+            if (sameWeapon) RevealFireMode();
+        }
+
+        static string GetFireModeLabel(string key)
+        {
             switch (key)
             {
-                case "Auto": autoText.text = Loc.Get("연발"); break;
-                case "Burst": autoText.text = Loc.Get("점사"); break;
-                default: autoText.text = Loc.Get("단발"); break; // Semi
+                case "Auto": return Loc.Get("연발");
+                case "Burst": return Loc.Get("점사");
+                default: return Loc.Get("단발"); // Semi
             }
         }
 
         // 탄창 확인 결과를 탄약 카운터 옆에 잠깐 표시한다 (WeaponController.DoMagCheck가 호출).
         public void ShowMagCheck(string message, Color color)
         {
-            if (EnsureMagCheckText() == false)
-            {
-                // 탄약 카운터가 없는 HUD 프리팹이면 기존 안내 문구로 대신한다.
-                Managers.UI.MakeSubItem<UI_Guide>().SetInfo(message, color);
-                return;
-            }
+            // 타르코프식: 탄창을 확인했을 때만 잔탄/용량 카운터가 보인다.
+            RevealAmmo();
+
+            // 탄약 카운터가 없는 HUD 프리팹이면 표시하지 않는다. (Guide 토스트로 대체하지 않음)
+            if (EnsureMagCheckText() == false) return;
 
             // 연속으로 확인하면 이전 표시를 끊고 새로 시작한다.
             if (_magCheckRoutine != null) StopCoroutine(_magCheckRoutine);
@@ -418,6 +515,10 @@ namespace Scripts.UI.Scene
 
             _magCheckText = Instantiate(ammoText, ammoText.transform.parent);
             _magCheckText.name = "MagCheckText";
+
+            // 탄약 카운터를 복제하면 CanvasGroup도 같이 복제된다. 복제본은 따로 페이드하므로 항상 보이게 둔다.
+            CanvasGroup cloneGroup = _magCheckText.GetComponent<CanvasGroup>();
+            if (cloneGroup != null) cloneGroup.alpha = 1f;
             _magCheckText.raycastTarget = false;
             _magCheckText.overflowMode = TextOverflowModes.Overflow;
             _magCheckText.text = string.Empty;
@@ -462,6 +563,7 @@ namespace Scripts.UI.Scene
             ExtractionPoint.OnExtractCountdown -= OnExtractCountdown;
             ExtractionPoint.OnExtractCountdownEnd -= OnExtractCountdownEnd;
             SettingService.OnGameUIChanged -= ApplyGameUISettings;
+            SettingService.OnLanguageChanged -= OnHudLanguageChanged;
             UI_QuickSlot.SetActiveWeaponKey(0);   // 레이드가 끝나면 선택 표시 해제
         }
 
@@ -470,7 +572,12 @@ namespace Scripts.UI.Scene
         {
             if (Managers.Game.QuickSlotList != null && Managers.Game.QuickSlotList.TryGetValue(key, out ItemData item) && item is UseItemData useItem)
             {
-                Managers.Game.Medical.TryStartTreatment(useItem);
+                // 인벤 팝업 경유: 용량이 바닥나면 그리드에서 제거하고, 스택이면 개수를 줄이며, 실패 사유를 안내한다.
+                UI_InvenPopup inven = UI_InvenPopup.Instance;
+                if (inven.IsNull() == false)
+                    inven.TryUseItem(useItem, null);
+                else
+                    Managers.Game.Medical.TryStartTreatment(useItem);
                 return;
             }
 

@@ -46,10 +46,10 @@ namespace Scripts.UI.SubItem
             Init(); // Start() 전 호출 대비
 
             if (_titleText != null)
-                _titleText.text = traderData.traderName;
+                _titleText.text = Loc.Get(traderData.traderName);
 
             if (_descriptionText != null)
-                _descriptionText.text = traderData.traderDescription ?? string.Empty;
+                _descriptionText.text = Loc.Get(traderData.traderDescription ?? string.Empty);
 
             if (_detailText != null)
                 _detailText.text = BuildDetailText(traderData);

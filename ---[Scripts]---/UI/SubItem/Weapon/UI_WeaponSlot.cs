@@ -1,7 +1,8 @@
+using Scripts.Controller.Player;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
-using Scripts.Controller.Player;
+using UnityEngine.UI;
 
 /*
  *  File : UI_WeaponSlot
@@ -16,6 +17,16 @@ public enum SlotRole
 public class UI_WeaponSlot : UI_ItemDragSlot, IGridDropTarget
 {
     [SerializeField] SlotRole role = SlotRole.Primary;
+    [SerializeField] UI_ItemBadge _badge;   // 보험/인레이드 배지
+
+    // 소총/샷건 아이콘은 512x512 정사각형 캔버스에 총이 가로로 길게 그려져 있다.
+    // 프리팹의 고정 크기(300x150)로 두면 700폭 슬롯에서 총이 작게 보이므로, 슬롯 폭에 맞춘 정사각형으로 키운다.
+    // 위아래로 넘치는 부분은 투명 영역이고, RectMask2D로 슬롯 밖은 잘라낸다. (그리드 아이템과 같은 방식)
+    [SerializeField] float _iconSideMargin = 64f;
+    [SerializeField] float _iconVerticalMargin = 20f;   // 위아래 여백 (이름/탄약 텍스트와 겹침 방지)
+    float _lastSlotWidth = -1f;
+    Sprite _fitSprite;   // 마지막으로 맞춘 스프라이트 (무기 교체 시 다시 맞춤)
+    const float MinNameFontSize = 10f;
     enum Texts
     {
         ItemNameText,
@@ -146,12 +157,13 @@ public class UI_WeaponSlot : UI_ItemDragSlot, IGridDropTarget
 
         if (nameText.IsNull() == false)
         {
-            nameText.text = weapon.IsNull() ? "" : Loc.Get(weapon.itemName);
+            nameText.text = weapon.IsNull() ? "" : ItemNameUtil.Build(weapon);
         }
         if (subText.IsNull() == false)
         {
-            subText.text = weapon.IsNull() ? "" : weapon.caliber;   // 서브이름 기준은 아래 확인 필요
+            subText.text = weapon.IsNull() ? "" : weapon.caliber;
         }
+        _badge?.Refresh(weapon);
     }
 
     #region 아이템 드래그 드롭 
@@ -255,16 +267,18 @@ public class UI_WeaponSlot : UI_ItemDragSlot, IGridDropTarget
             return;
         }
 
-        // Ctrl + 좌클릭으로 꽂힌 탄창 분리
-        if (Input.GetKey(KeyCode.LeftControl) && eventData.button == PointerEventData.InputButton.Left)
+        // Ctrl + Shift + 좌클릭으로 꽂힌 탄창 분리 (Ctrl + 좌클릭은 장착 해제 - 타르코프 빠른 이동)
+        if (Input.GetKey(KeyCode.LeftControl) && Input.GetKey(KeyCode.LeftShift)
+            && eventData.button == PointerEventData.InputButton.Left)
         {
             WeaponMagazineService.TryDetach(item as WeaponItemData, null, null);
             return;
         }
 
 
-        // Alt + 좌클릭으로 장착 해제
-        if (Input.GetKey(KeyCode.LeftAlt) && eventData.button == PointerEventData.InputButton.Left)
+        // Alt 또는 Ctrl + 좌클릭으로 장착 해제
+        if ((Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+            && eventData.button == PointerEventData.InputButton.Left)
         {
             bool moved = UI_InvenPopup.Instance != null
                 && UI_InvenPopup.Instance.TryUnequipToCarried(item, null, this);
@@ -344,7 +358,69 @@ public class UI_WeaponSlot : UI_ItemDragSlot, IGridDropTarget
     string _lastAmmoText;
 
     // 레이드 중 탄 소모, 탄창 교체, 실린더 장전 등 어디서 바뀌어도 반영되도록 매 프레임 확인(문자열이 바뀔 때만 갱신).
-    void Update() => RefreshAmmoText();
+    void Update()
+    {
+        RefreshAmmoText();
+        UpdateIconFit();
+    }
+
+    // 해상도/레이아웃이 바뀌어 슬롯 폭이 달라지면 아이콘 크기를 다시 맞춘다.
+    void UpdateIconFit()
+    {
+        if (role == SlotRole.Pistol || icon == null) return;
+
+        float width = ((RectTransform)transform).rect.width;
+        if (!Mathf.Approximately(width, _lastSlotWidth) || icon.sprite != _fitSprite) ApplyFitWidthIcon();
+    }
+
+    void ApplyFitWidthIcon()
+    {
+        if (role == SlotRole.Pistol || icon == null) return;   // 권총집은 프리팹 크기 그대로
+
+        RectTransform slotRt = (RectTransform)transform;
+        float width = slotRt.rect.width;
+        if (width <= 0f) return;   // 아직 레이아웃 전이면 Update에서 다시 시도한다
+
+        _lastSlotWidth = width;
+        _fitSprite = icon.sprite;
+        float side = Mathf.Max(width - _iconSideMargin * 2f, 0f);
+
+        RectTransform rt = icon.rectTransform;
+        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = Vector2.zero;
+        rt.sizeDelta = new Vector2(side, side);
+
+        // 불투명 영역을 슬롯 안(가로·세로 모두)에 비율 유지로 맞춘다. (그리드 아이템과 같은 방식)
+        // 읽을 수 없는 스프라이트면 위의 정사각형 폭 맞춤을 그대로 쓴다.
+        Sprite sp = icon.sprite;
+        float boxH = slotRt.rect.height - _iconVerticalMargin * 2f;
+        if (sp != null && boxH > 1f && SpriteContentBounds.TryGet(sp, out Rect nb))
+        {
+            float cw = nb.width * sp.rect.width, ch = nb.height * sp.rect.height;
+            if (cw >= 1f && ch >= 1f)
+            {
+                float s = Mathf.Min(side / cw, boxH / ch);
+                Vector2 full = new Vector2(sp.rect.width * s, sp.rect.height * s);
+                rt.sizeDelta = full;
+                rt.anchoredPosition = new Vector2((0.5f - nb.center.x) * full.x, (0.5f - nb.center.y) * full.y);
+                icon.preserveAspect = true;
+            }
+        }
+
+        if (!slotRt.TryGetComponent(out RectMask2D _))
+            slotRt.gameObject.AddComponent<RectMask2D>();
+    }
+
+    // 이름이 길면 글자 크기를 줄여 칸 안에 맞춘다. (프리팹에 지정한 크기가 최대값)
+    static void EnableNameAutoShrink(TextMeshProUGUI text)
+    {
+        if (text == null || text.enableAutoSizing) return;
+
+        text.fontSizeMax = text.fontSize;
+        text.fontSizeMin = Mathf.Min(MinNameFontSize, text.fontSize);
+        text.enableAutoSizing = true;
+    }
 
     void RefreshAmmoText()
     {

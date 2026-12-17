@@ -41,11 +41,11 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _InnerRadius: 0.55
+    - _InnerRadius: 0.76
     - _Intensity: 0
-    - _OuterRadius: 1.15
-    - _PulseSpeed: 6
+    - _OuterRadius: 2
+    - _PulseSpeed: 8
     m_Colors:
-    - _BleedColor: {r: 0.45, g: 0, b: 0, a: 0.09411765}
+    - _BleedColor: {r: 0.1509431, g: 0.0092559215, b: 0.0092559215, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -34,6 +34,9 @@ public class ExtractionPoint : MonoBehaviour
     [Tooltip("이번 레이드에 이 탈출구가 열릴 확률입니다. 1이면 항상 열립니다.")]
     public float openChance = 1f;
 
+    // 탈출 완료 후 MonitorRoutine이 ExtractRoutine을 다시 시작하지 않게 막는 플래그 (레이드당 1회)
+    static bool s_extracted;
+
     bool _isOpenThisRaid = true;
     bool _isPlayerInZone = false;
     Coroutine _monitorCoroutine;
@@ -70,6 +73,7 @@ public class ExtractionPoint : MonoBehaviour
 
     void Awake()
     {
+        s_extracted = false;
         _isOpenThisRaid = openChance >= 1f || Random.value < openChance;
     }
 
@@ -133,7 +137,7 @@ public class ExtractionPoint : MonoBehaviour
     /// </summary>
     IEnumerator MonitorRoutine()
     {
-        while (_isPlayerInZone)
+        while (_isPlayerInZone && !s_extracted)
         {
             if (_extractCoroutine == null)
             {
@@ -297,7 +301,16 @@ public class ExtractionPoint : MonoBehaviour
                 1);
         }
 
+        s_extracted = true;
+        _isPlayerInZone = false;
+        if (_monitorCoroutine != null)
+        {
+            StopCoroutine(_monitorCoroutine);
+            _monitorCoroutine = null;
+        }
+
         _extractCoroutine = null;
+        OnExtractCountdownEnd?.Invoke();
         MissionManager.OnExtractSuccess();
     }
 }

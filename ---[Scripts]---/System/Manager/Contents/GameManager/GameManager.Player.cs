@@ -127,6 +127,7 @@ public partial class GameManager
     {
         if (_player == null)
         {
+            Debug.LogWarning("[PlayerDown] _player가 null이라 사망 처리를 건너뜀 (사망 BGM/팝업 없음)");
             return;
         }
 
@@ -135,12 +136,14 @@ public partial class GameManager
         if (controller == null ||
             controller.State == Define.State.Die)
         {
+            Debug.LogWarning($"[PlayerDown] 사망 처리 건너뜀: controller={(controller == null ? "null" : controller.State.ToString())}");
             return;
         }
 
         controller.State = Define.State.Die;
 
         // 다른 소리는 모두 멈추고 사망 BGM(BGM2)만 재생한다.
+        Debug.Log($"[PlayerDown] PlayDeathBgm 호출 (timeout={isTimeout}, killer={killerName})");
         Managers.Sound.PlayDeathBgm();
 
         // 손실 요약 팝업과 이후 처리는 MissionManager가 담당한다.

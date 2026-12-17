@@ -67,12 +67,48 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
                                                      // 동시에 켜면 안 되며, MissionManager는 이 목록을 아예 순회하지 않는다.
     public static readonly List<UI_GridContainer> SecureContainers = new List<UI_GridContainer>();
     public bool IsSecureContainer => isSecureContainer;
+    public bool IsRiskContainer => isRiskContainer;
     [SerializeField] bool restrictToQuestItems = false; // 켜면 ItemData.isQuestItem == true인 것만 배치 가능
                                                         // (퀘스트 아이템 전용 인벤토리/창고 그리드용)
     public bool RestrictToQuestItems => restrictToQuestItems;
+    [SerializeField] bool singleCellOnly = false; // 켜면 1x1 아이템만 배치 가능 (주머니 그리드용 - 인스펙터에서 체크)
+    public bool SingleCellOnly => singleCellOnly;
+
+    // ── 블록 레이아웃(타르코프 조끼식) ────────────────────────────────────────
+    // null이면 기존처럼 1x1 칸 전체. 값이 있으면 블록 하나가 하나의 큰 칸이고,
+    // 아이템은 블록 하나 안에 통째로 들어가야 한다. 블록에 속하지 않은 칸은 쓸 수 없는 빈 공간.
+    List<RectInt> _blocks;
+    int[,] _cellBlock;   // [col,row] -> 블록 인덱스(-1 = 없음)
+
+    /// <summary>Resize() 직전에 호출. null/빈 목록이면 균일 격자로 되돌린다.</summary>
+    public void SetBlocks(List<RectInt> blocks)
+    {
+        _blocks = (blocks != null && blocks.Count > 0) ? blocks : null;
+    }
+
     [SerializeField] bool isLootSource = false; // 켜면 이 그리드에서 다른 컨테이너로 아이템이 나갈 때 FIR(Found in Raid) 플래그가 붙음
                                                 // (UI_InvenPopup의 _lootGrid 전용 - 월드 컨테이너/시체 루팅 시 열리는 그 하나의 패널에만 체크)
     public bool IsLootSource => isLootSource;
+
+    /// <summary>배치 가능 여부를 추가로 제한하는 필터 (UI_ContainerWindow가 사용). null이면 제한 없음.</summary>
+    public System.Func<ItemData, bool> PlaceFilter;
+
+    /// <summary>소지 그리드 등록 여부를 코드로 변경한다. 장착하지 않은 가방 창은 false로 두어 무게/재장전 대상에서 제외한다.</summary>
+    public void SetCarriedByPlayer(bool value)
+    {
+        IsCarriedByPlayer = value;
+        if (!value)
+        {
+            PlayerCarriedContainers.Remove(this);
+            Managers.Game?.Inventory?.MarkWeightDirty();
+        }
+    }
+
+    /// <summary>
+    /// 이 그리드를 루팅 소스로 지정/해제한다. (UI_LootContainerPanel이 풀링된 패널을 재사용할 때 코드로 켠다)
+    /// true면 이 그리드에서 다른 그리드로 나가는 아이템에 FIR + 최초 획득 경험치가 붙는다.
+    /// </summary>
+    public void SetLootSource(bool value) => isLootSource = value;
 
     // 퀘스트 아이템 전용 인벤토리 그리드들 (레이드용 QuestItemRaidGrid, 창고용 QuestItemStorageGrid 등).
     // HandOverItem/FindItem 퀘스트 판정은 이 목록 + Managers.Game.QuestStorageItem 딕셔너리(닫혀있는 창고분)만 본다.
@@ -125,6 +161,16 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
     /// w x h 칸을 차지하는 아이템의 화면 크기(셀 크기 + 셀 간격 반영).
     /// UI_GridItem이 회전할 때 루트 크기를 다시 맞추는 데도 쓴다.
     /// </summary>
+    public float CellSize => _cellSize;
+    public float CellSpacing => _cellSpacing;
+
+    /// <summary>셀 크기를 코드로 바꾼다. Resize()/BuildGrid 전에 호출해야 반영된다. (컨테이너 창이 인벤토리와 같은 크기를 쓰기 위함)</summary>
+    public void SetCellSize(float cellSize, float spacing)
+    {
+        _cellSize = cellSize;
+        _cellSpacing = spacing;
+    }
+
     public Vector2 GetPixelSize(int w, int h)
     {
         return new Vector2(w * _cellSize + (w - 1) * _cellSpacing,
@@ -136,6 +182,7 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         // 크기 변경이나 리빌드를 대비한 새 배열 할당
         _occupied = new bool[_cols, _rows];
         _cellImages = new Image[_cols, _rows];
+        BuildCellBlockMap();
 
         RectTransform rt = GetComponent<RectTransform>();
         float totalW = _cols * _cellSize + (_cols - 1) * _cellSpacing;
@@ -171,6 +218,13 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
             Destroy(child.gameObject);
         }
 
+        if (_blocks != null)
+        {
+            BuildBlockVisuals();
+            ApplyAnchor();
+            return;
+        }
+
         for (int r = 0; r < _rows; r++)
         {
             for (int c = 0; c < _cols; c++)
@@ -193,6 +247,58 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         // 리사이즈 이후 자동 복원되도록 필드에 크기를 남겨둔 것)
         ApplyAnchor();
     }
+
+    void BuildCellBlockMap()
+    {
+        _cellBlock = null;
+        if (_blocks == null) return;
+
+        _cellBlock = new int[Mathf.Max(0, _cols), Mathf.Max(0, _rows)];
+        for (int c = 0; c < _cols; c++)
+            for (int r = 0; r < _rows; r++)
+                _cellBlock[c, r] = -1;
+
+        for (int i = 0; i < _blocks.Count; i++)
+        {
+            RectInt b = _blocks[i];
+            for (int r = b.y; r < b.y + b.height && r < _rows; r++)
+                for (int c = b.x; c < b.x + b.width && c < _cols; c++)
+                    if (c >= 0 && r >= 0) _cellBlock[c, r] = i;
+        }
+
+        // 블록 밖 칸은 영구 점유 처리 -> TryAdd/드롭 모두 자동으로 막힌다
+        for (int c = 0; c < _cols; c++)
+            for (int r = 0; r < _rows; r++)
+                if (_cellBlock[c, r] < 0) _occupied[c, r] = true;
+    }
+
+    void BuildBlockVisuals()
+    {
+        for (int i = 0; i < _blocks.Count; i++)
+        {
+            RectInt b = _blocks[i];
+            int w = Mathf.Min(b.width, _cols - b.x);
+            int h = Mathf.Min(b.height, _rows - b.y);
+            if (w <= 0 || h <= 0) continue;
+
+            GameObject cell = Instantiate(_cellImagePrefab, transform);
+            RectTransform crt = cell.GetComponent<RectTransform>();
+            crt.anchorMin = crt.anchorMax = new Vector2(0, 1);
+            crt.pivot = new Vector2(0, 1);
+            crt.sizeDelta = GetPixelSize(w, h);          // 1칸/2칸/4칸 블록을 각자 크기로 그린다
+            crt.anchoredPosition = CellToLocal(b.x, b.y);
+            cell.name = $"Block_{i}_{w}x{h}";
+
+            Image img = cell.GetComponent<Image>();
+            if (img != null) img.type = Image.Type.Sliced;   // 큰 블록에서 테두리가 늘어나지 않게 (스프라이트에 9-slice 테두리가 있을 때)
+
+            for (int r = b.y; r < b.y + h; r++)
+                for (int c = b.x; c < b.x + w; c++)
+                    _cellImages[c, r] = img;                 // 하이라이트는 블록 전체가 칠해진다
+        }
+    }
+
+
 
     #region ── 앵커(조끼/배낭/파우치 자체 아이콘) ───────────────────────────────────────
     // w,h: 장착된 장비 아이템 자신의 아이콘 크기(ItemData.gridWidth/gridHeight).
@@ -236,18 +342,42 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
                                                 h * _cellSize + (h - 1) * _cellSpacing);
         _anchorVisual.anchoredPosition = CellToLocal(0, 0);
         // 셀 배경 이미지들보다 위에 그려져야 드래그&드롭/클릭 판정을 앵커 슬롯이 가로챌 수 있다.
-        _anchorVisual.SetAsLastSibling();
+        if (_anchorVisual != null) _anchorVisual.SetAsLastSibling();
     }
     #endregion
+
+    /// <summary>TryAdd와 같은 규칙(First-Fit + 회전)으로 들어갈 자리가 있는지만 확인한다. (배치하지 않음)</summary>
+    public bool HasSpaceFor(ItemData item)
+    {
+        if (item == null) return false;
+        int w = item.gridWidth, h = item.gridHeight;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool rot = pass == 1;
+            if (rot && w == h) break;
+            int ww = rot ? h : w, hh = rot ? w : h;
+            for (int r = 0; r <= _rows - hh; r++)
+                for (int c = 0; c <= _cols - ww; c++)
+                    if (CanPlace(ww, hh, c, r, item: item)) return true;
+        }
+        return false;
+    }
 
     public bool TryAdd(ItemData item)
     {
         int w = item.gridWidth, h = item.gridHeight;
-        // 단순한 First-Fit 스캔: 위->아래, 좌->우 순서로 가능한 첫 위치에 배치
-        for (int r = 0; r <= _rows - h; r++)
-            for (int c = 0; c <= _cols - w; c++)
-                if (CanPlace(w, h, c, r, item: item))
-                    return AddItem(item, c, r);
+        // First-Fit 스캔: 위->아래, 좌->우. 안 들어가면 회전(타르코프 R)해서 한 번 더 검사한다.
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool rot = pass == 1;
+            if (rot && w == h) break;
+            int ww = rot ? h : w, hh = rot ? w : h;
+            for (int r = 0; r <= _rows - hh; r++)
+                for (int c = 0; c <= _cols - ww; c++)
+                    if (CanPlace(ww, hh, c, r, item: item))
+                        return AddItem(item, c, r, rot);
+        }
+
         return false;
     }
 
@@ -273,11 +403,23 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         rt.SetAsLastSibling(); // 시각적으로 위에 놓기
 
         _placed[gi] = new Vector2Int(col, row);
+        SortItemsByRow();   // 무기 아이콘이 칸 밖(아래)으로 넘치므로, 위쪽 행 아이템이 위에 그려지게 한다
         OnItemAddedGlobal?.Invoke(item, this);
         return true;
     }
 
 
+    // 아래 행 아이템이 나중에 그려지면 위 행 무기 아이콘의 넘친 부분(샷건 등)이 가려진다.
+    // 아래 행부터 먼저 그리고 위 행을 나중에 그린다.
+    void SortItemsByRow()
+    {
+        List<KeyValuePair<UI_GridItem, Vector2Int>> list = new List<KeyValuePair<UI_GridItem, Vector2Int>>(_placed);
+        list.Sort((a, b) => b.Value.y.CompareTo(a.Value.y));
+        foreach (var kv in list)
+            if (kv.Key != null) kv.Key.transform.SetAsLastSibling();
+
+        if (_anchorVisual != null) _anchorVisual.SetAsLastSibling();
+    }
 
     public void RemoveItem(UI_GridItem gi)
     {
@@ -292,16 +434,30 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         Destroy(gi.gameObject);
     }
 
-
-    // ── 배치 가능 여부 ─────────────────────────────────────────────────────────
+    // 배치 가능 여부
     public bool CanPlace(int w, int h, int col, int row, UI_GridItem ignore = null, ItemData item = null)
     {
         if (restrictToQuestItems && item != null && item.isQuestItem == false) return false;
+        if (PlaceFilter != null && item != null && !PlaceFilter(item)) return false;   // 컨테이너 창: 중첩 가방 등 배치 제한
         // 반대 방향 제약: 퀘스트 아이템은 전용 인벤토리(restrictToQuestItems=true)에만 들어갈 수 있음.
         // 일반 가방/조끼에 섞여 들어가지 않게 막아서, 제출형 퀘스트 판정이 전용 인벤토리만 보면 되게 한다.
         if (!restrictToQuestItems && item != null && item.isQuestItem) return false;
 
         if (col < 0 || row < 0 || col + w > _cols || row + h > _rows) return false;
+
+        // 주머니: 1x1 아이템만
+        if (singleCellOnly && (w != 1 || h != 1)) return false;
+
+        // 블록 레이아웃: 아이템 전체가 같은 블록 하나 안에 들어가야 한다
+        if (_cellBlock != null)
+        {
+            int blockId = _cellBlock[col, row];
+            if (blockId < 0) return false;
+            for (int r = row; r < row + h; r++)
+                for (int c = col; c < col + w; c++)
+                    if (_cellBlock[c, r] != blockId) return false;
+        }
+
         for (int r = row; r < row + h; r++)
             for (int c = col; c < col + w; c++)
             {
@@ -316,13 +472,28 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         return true;
     }
 
-    // ── 드래그 오버 하이라이트 ─────────────────────────────────────────────────
+    #region ── 드래그 오버 하이라이트 ─────────────────────────────────────────────────
     public void ShowHighlight(int col, int row, int w, int h, bool canPlace)
     {
         ClearHighlight();
         // 유효성에 따른 색상으로 영역을 칠함. ClearHighlight로 원상복구 가능
         Color c = canPlace ? _highlightOk : _highlightFail;
+
+        // 셀 이미지는 배치된 아이템 아래에 있어 겹친 칸이 안 보인다 -> 아이템 위에 덮는 오버레이를 추가로 그린다.
+        Image ov = GetHighlightOverlay();
+        RectTransform ort = ov.rectTransform;
+        int cw = Mathf.Max(1, Mathf.Min(w, _cols - col));
+        int ch = Mathf.Max(1, Mathf.Min(h, _rows - row));
+        ort.anchorMin = ort.anchorMax = new Vector2(0f, 1f);
+        ort.pivot = new Vector2(0f, 1f);
+        ort.anchoredPosition = CellToLocal(col, row);
+        ort.sizeDelta = GetPixelSize(cw, ch);
+        ov.color = new Color(c.r, c.g, c.b, Mathf.Max(c.a, 0.45f));
+        ov.gameObject.SetActive(true);
+        ort.SetAsLastSibling();
+
         for (int r = row; r < row + h && r < _rows; r++)
+        {
             for (int cc = col; cc < col + w && cc < _cols; cc++)
             {
                 Image img = _cellImages[cc, r];
@@ -330,6 +501,7 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
                 img.color = c;
                 _highlightCells.Add(img);
             }
+        }
     }
 
     public void ClearHighlight()
@@ -337,9 +509,42 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         foreach (Image img in _highlightCells)
             if (img != null) img.color = Color.white;
         _highlightCells.Clear();
+
+        if (_highlightOverlay != null) _highlightOverlay.gameObject.SetActive(false);
     }
 
-    // ── IDropHandler — 드래그된 아이템을 이 컨테이너에 드롭 ────────────────────
+    Image _highlightOverlay;
+
+    Image GetHighlightOverlay()
+    {
+        if (_highlightOverlay == null)   // BuildGrid가 자식을 지우면 Unity null이 되므로 다시 만든다
+        {
+            GameObject go = new GameObject("HighlightOverlay", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(transform, false);
+            _highlightOverlay = go.GetComponent<Image>();
+            _highlightOverlay.raycastTarget = false;
+        }
+        return _highlightOverlay;
+    }
+
+    /// <summary>cell 위치에 놓았을 때 겹치는 아이템이 dragged를 받아 줄 수 있는지 (스택 병합, 탄창 장전 등).</summary>
+    public bool CanDropOnItemAt(UI_GridItem dragged, Vector2Int cell)
+    {
+        if (dragged == null || dragged.Item == null) return false;
+        int w = dragged.EffectiveWidth, h = dragged.EffectiveHeight;
+
+        foreach (var kv in _placed)
+        {
+            UI_GridItem gi = kv.Key;
+            if (gi == null || gi == dragged) continue;
+            if (!RectsOverlap(cell.x, cell.y, w, h, kv.Value.x, kv.Value.y, gi.EffectiveWidth, gi.EffectiveHeight)) continue;
+            if (gi.CanAccept(dragged.Item)) return true;
+        }
+        return false;
+    }
+    #endregion
+
+    #region  ── IDropHandler — 드래그된 아이템을 이 컨테이너에 드롭 ────────────────────
     public void OnDrop(PointerEventData eventData)
     {
         if (DraggingItem == null) return;
@@ -368,8 +573,7 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         int height = draggedItem.EffectiveHeight;
         if (!CanPlace(width, height, cell.x, cell.y, draggedItem, item))
         {
-            // 빈 칸이 아니면 겹친 아이템 1개와 자리를 맞교환한다. 불가능하면 원위치 복귀.
-            TrySwapDraggedItem(draggedItem, cell, true);
+            //겹치면 DraggingItem을 유지해 OnEndDrag가 원위치로 복귀시킨다.
             return;
         }
 
@@ -406,10 +610,11 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         }
 
         if (source != null && source.IsLootSource && !IsLootSource)
-            Managers.Game.Stats.OnItemLooted(item);   // isFoundInRaid 설정 + 최초 획득 경험치
+            UI_GridItem.NotifyLooted(item);   // isFoundInRaid 설정 + 최초 획득 경험치
 
         AddItem(item, cell.x, cell.y, rotated);
     }
+    #endregion
 
     #region ── 개수 지정 이동(Ctrl+드래그) ────────────────────────────────────────────
     /// <summary>
@@ -462,7 +667,7 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
 
         // 복제 전에 처리해야 복제본도 isFoundInRaid가 true로 복사된다 (경험치는 아이템당 1회만 지급)
         if (source.IsLootSource && !IsLootSource)
-            Managers.Game.Stats.OnItemLooted(item);
+            UI_GridItem.NotifyLooted(item);
 
         ItemData clone = item.ItemClone();
         if (clone == null) return;
@@ -476,7 +681,9 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
     #endregion
 
     #region ── 맞교환(Swap) ──────────────────────────────────────────────────────────
-    /// <summary>드래그 중인 아이템을 이 칸에 놓았을 때 맞교환이 가능한지(하이라이트 표시용).</summary>
+    /// <summary>
+    /// 드래그 중인 아이템을 이 칸에 놓았을 때 맞교환이 가능한지(하이라이트 표시용).
+    /// </summary>
     public bool CanSwap(UI_GridItem dragged, Vector2Int cell) => TrySwapDraggedItem(dragged, cell, false);
 
     static bool RectsOverlap(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh)
@@ -490,6 +697,15 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         if (restrictToQuestItems && item != null && item.isQuestItem == false) return false;
         if (!restrictToQuestItems && item != null && item.isQuestItem) return false;
         if (col < 0 || row < 0 || col + w > _cols || row + h > _rows) return false;
+        if (singleCellOnly && (w != 1 || h != 1)) return false;
+        if (_cellBlock != null)
+        {
+            int blockId = _cellBlock[col, row];
+            if (blockId < 0) return false;
+            for (int r = row; r < row + h; r++)
+                for (int c = col; c < col + w; c++)
+                    if (_cellBlock[c, r] != blockId) return false;
+        }
 
         for (int r = row; r < row + h; r++)
             for (int c = col; c < col + w; c++)
@@ -594,8 +810,8 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         RemoveItem(other);
         source.RemoveItem(dragged);
 
-        if (source.IsLootSource && !IsLootSource) Managers.Game.Stats.OnItemLooted(dItem);
-        if (IsLootSource && !source.IsLootSource) Managers.Game.Stats.OnItemLooted(oItem);
+        if (source.IsLootSource && !IsLootSource) UI_GridItem.NotifyLooted(dItem);
+        if (IsLootSource && !source.IsLootSource) UI_GridItem.NotifyLooted(oItem);
 
         AddItem(dItem, cell.x, cell.y, wantRotated);
         source.AddItem(oItem, spot.Value.x, spot.Value.y, otherRotated);
@@ -719,5 +935,25 @@ public class UI_GridContainer : MonoBehaviour, IDropHandler
         foreach (var gi in new List<UI_GridItem>(_placed.Keys))
             RemoveItem(gi);
     }
+
+    /// <summary>
+    /// 전역 이벤트(OnItemRemovedGlobal)를 발생시키지 않고 배치된 아이템 뷰만 전부 지운다.
+    /// 루팅 패널을 닫거나 재사용할 때 쓴다. ClearAll()을 쓰면 RemoveItem이 전역 이벤트를 쏘고,
+    /// WorldContainer/MonsterHealth가 이를 구독해 자기 _lootItems에서 아이템을 지워버려
+    /// 닫았다 다시 열면 내용물이 사라진다. (데이터는 SyncItemsToData로 이미 LootContainer에 저장됨)
+    /// </summary>
+    public void ClearAllSilently()
+    {
+        foreach (var kv in new List<KeyValuePair<UI_GridItem, Vector2Int>>(_placed))
+        {
+            UI_GridItem gi = kv.Key;
+            if (gi == null) continue;
+            // 회전 상태와 무관하게 점유 해제가 맞도록 RemoveItem과 같은 기준(EffectiveWidth/Height)을 쓴다
+            SetOccupied(kv.Value.x, kv.Value.y, gi.EffectiveWidth, gi.EffectiveHeight, false);
+            Destroy(gi.gameObject);
+        }
+        _placed.Clear();
+    }
+
     #endregion
 }

@@ -45,6 +45,35 @@ public sealed class DropTableService
             result.Add((itemId, count));
         }
 
+        // 모든 행이 빗나가 빈 시체/상자가 되는 것을 막는다: 최소 1줄은 chance 가중치로 보장.
+        if (result.Count == 0) RollGuaranteed(dropItems, result);
+
         return result;
+    }
+
+    static void RollGuaranteed(IReadOnlyList<DropItemData> dropItems, List<(int itemId, int count)> result)
+    {
+        float total = 0f;
+        foreach (DropItemData e in dropItems)
+            if (e != null && e.chance > 0f) total += e.chance;
+        if (total <= 0f) return;
+
+        float pick = Random.value * total;
+        foreach (DropItemData e in dropItems)
+        {
+            if (e == null || e.chance <= 0f) continue;
+            pick -= e.chance;
+            if (pick > 0f) continue;
+
+            int itemId = e.itemIds != null && e.itemIds.Length > 0
+                ? e.itemIds[Random.Range(0, e.itemIds.Length)]
+                : e.itemId;
+            if (itemId <= 0) return;
+
+            int minCount = Mathf.Max(1, e.minCount);
+            int maxCount = Mathf.Max(minCount, e.maxCount);
+            result.Add((itemId, Random.Range(minCount, maxCount + 1)));
+            return;
+        }
     }
 }

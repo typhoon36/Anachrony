@@ -85,7 +85,7 @@ MonoBehaviour:
   recoilData: {fileID: 11400000, guid: 82e14385f13665f448bbe47b08855281, type: 2}
   recoilShake: {fileID: 11400000, guid: 7b011bc736179ed499976d1b16fee0c6, type: 2}
   fireRate: 650
-  supportsFullAuto: 0
+  supportsFullAuto: 1
   burstRounds: -1
   ammoCapacity: 30
   range: 100

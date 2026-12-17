@@ -24,6 +24,20 @@ public class WorldContainer : MonoBehaviour, IInteractable, IInteractLabel
     bool _isUnlocked;
 
 
+    /// <summary>
+    /// 스포너가 상자를 만든 직후 호출한다. 이름과 드롭 테이블을 지정하고 루팅 상태를 초기화한다.
+    /// (프리팹에 직접 배치한 상자는 호출 없이 인스펙터 값을 그대로 쓴다)
+    /// </summary>
+    public void Setup(string containerName, int dropTableId)
+    {
+        if (!string.IsNullOrEmpty(containerName)) _containerName = containerName;
+        _dropTableId = dropTableId;
+
+        // 이미 한 번 열린 뒤에 Setup이 다시 불려도 새 테이블로 다시 굴리도록 초기화
+        _isGenerated = false;
+        _lootItems = null;
+    }
+
     public string InteractionVerb => Loc.Get("검색");
     public string InteractionTargetName => null;
 

@@ -29,6 +29,9 @@ namespace Scripts.UI.SubItem
         const string CountTextName = "ItemCountText";
         const string NameTextName = "ItemNameText";
         const string SubTextName = "ItemSubNameText";
+        // 보험 가입 표시용 배지. 프리팹에 UI_ItemBadge(UI_ArmorSlot 프리팹의 Badge 복사)를 자식으로 두면 자동 연결된다.
+        // 보험 화면에서는 인레이드 체크는 필요 없어 숨긴다.
+        [SerializeField] UI_ItemBadge _badge;
         TextMeshProUGUI _countText;
         TextMeshProUGUI _nameText;
         TextMeshProUGUI _subText;
@@ -37,6 +40,7 @@ namespace Scripts.UI.SubItem
         {
             base.SetInfo();
 
+            if (_badge == null) _badge = GetComponentInChildren<UI_ItemBadge>(true);
             _countText = FindOptionalText(CountTextName);
             _nameText = FindOptionalText(NameTextName);
             _subText = FindOptionalText(SubTextName);
@@ -73,6 +77,7 @@ namespace Scripts.UI.SubItem
             {
                 icon.sprite = null;
                 SetColor(EMPTY_ALPHA);
+                _badge?.Refresh(null);
                 SetCountText(null);
                 SetOptionalText(_nameText, null);
                 SetOptionalText(_subText, null);
@@ -84,6 +89,7 @@ namespace Scripts.UI.SubItem
 
             icon.sprite = item.itemIcon;
             SetColor(1f);
+            _badge?.Refresh(item, true, false);
             SetCountText(countText);
             SetOptionalText(_nameText, Loc.Get(item.itemName));
             SetOptionalText(_subText, subText);
